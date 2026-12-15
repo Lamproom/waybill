@@ -1,4 +1,10 @@
-<h1 align="center">Waybill</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Lamproom/brand/main/lockups/waybill-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Lamproom/brand/main/lockups/waybill-light.svg">
+    <img alt="Waybill" src="https://raw.githubusercontent.com/Lamproom/brand/main/lockups/waybill-dark.svg" height="64">
+  </picture>
+</p>
 
 <p align="center">
   <b>A board for Taskwarrior on a desk where agents do the building.</b><br>
@@ -6,6 +12,14 @@
   a lamp in your bar that turns amber only when the work is waiting on you,<br>
   one command that holds the whole pick-up protocol for your agents,<br>
   and an Android app that carries the same board in your pocket.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Lamproom/waybill/actions/workflows/ci.yml"><img src="https://github.com/Lamproom/waybill/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Lamproom/waybill/releases/latest"><img src="https://img.shields.io/github/v/release/Lamproom/waybill?color=88c0d0&amp;label=release" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/status-early%20(0.3)-ebcb8b" alt="Early, version 0.3">
+  <img src="https://img.shields.io/badge/Linux%20%C2%B7%20macOS%20%C2%B7%20Windows%20%C2%B7%20Android-a3be8c" alt="Linux, macOS, Windows and Android">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-b48ead" alt="MIT license"></a>
 </p>
 
 <p align="center">
