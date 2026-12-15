@@ -67,7 +67,7 @@ jobs:
       # board's drawing check; it points pkg-config at them for the job.
       - name: Linux libraries
         if: runner.os == 'Linux'
-        uses: NathanielInman/bar-anchor/.github/actions/gtk4-layer-shell@v0.4.1
+        uses: Lamproom/bar-anchor/.github/actions/gtk4-layer-shell@v0.4.1
         with:
           packages: libgtk-4-bin
       # Taskwarrior 3, so the end-to-end tests (claims included) run here

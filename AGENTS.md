@@ -39,7 +39,7 @@ for whatever you change.
   and the tile. A rule belongs in the core, never here; a new field shows
   up in `Wire.kt` and in the view that draws it.
 - `bar-anchor` is no longer in this repo: it's the shared
-  [bar-anchor](https://github.com/NathanielInman/bar-anchor) crate, pinned by tag in the root `Cargo.toml`.
+  [bar-anchor](https://github.com/Lamproom/bar-anchor) crate, pinned by tag in the root `Cargo.toml`.
   Change it there and move the tag; its `Anchor` JSON must stay
   identical across the apps.
 

@@ -21,8 +21,8 @@
 
 A waybill is the paper that rides with every freight car: what it carries,
 where it is bound and who handled it at each stop.
-[Switchyard](https://github.com/NathanielInman/switchyard) dispatches your
-work, [Roundhouse](https://github.com/NathanielInman/roundhouse) says whether
+[Switchyard](https://github.com/Lamproom/switchyard) dispatches your
+work, [Roundhouse](https://github.com/Lamproom/roundhouse) says whether
 the machine is fit to run it, and Waybill says what each piece of work is and
 who is carrying it.
 
@@ -147,7 +147,7 @@ waybill pair       # prints a QR code: scan it with the phone's camera
 
 Build the app with `./gradlew assembleRelease` in `android/` and install
 `app/build/outputs/apk/release/app-release.apk` (or `adb install` it), or
-take the APK from the [latest release](https://github.com/NathanielInman/waybill/releases/latest).
+take the APK from the [latest release](https://github.com/Lamproom/waybill/releases/latest).
 It needs Android 10 or newer.
 
 The phone has to reach the desk: the same Wi-Fi, or a VPN to your home
@@ -162,12 +162,12 @@ same made-up list as `waybill-board --demo`.
 
 ## Install
 
-Each [release](https://github.com/NathanielInman/waybill/releases/latest) has
+Each [release](https://github.com/Lamproom/waybill/releases/latest) has
 the two binaries for Linux (they need GTK 4.12 or newer, gtk4-layer-shell and
 Taskwarrior 3). To build them yourself you also need Rust:
 
 ```sh
-git clone https://github.com/NathanielInman/waybill && cd waybill
+git clone https://github.com/Lamproom/waybill && cd waybill
 cargo build --release
 install -Dm755 target/release/waybill target/release/waybill-board -t ~/.local/bin
 mkdir -p ~/.local/share/applications

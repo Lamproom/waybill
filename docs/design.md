@@ -78,7 +78,7 @@ Three crates, and one shared with the sibling apps:
 - **`waybill`**: the CLI and the waybar module.
 - **`waybill-board`**: the window, and with `--drawer` the Desk drawer.
 - **`bar-anchor`**: where the bar icon is, for the drawer, from the
-  shared [bar-anchor](https://github.com/NathanielInman/bar-anchor) crate.
+  shared [bar-anchor](https://github.com/Lamproom/bar-anchor) crate.
 
 There is no daemon to ask. The board reads the list itself on a worker
 thread, claims are files that anyone can judge, and what stays running only
