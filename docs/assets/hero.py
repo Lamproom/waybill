@@ -210,7 +210,7 @@ hero = kit.Hero(T, STILL, ALT, changes={
 })
 # The camera: the lamps, the drawer above them and the terminal beside it,
 # a faithful crop of the 1920x1080 desk.
-hero.view(kit.View(244, 1080 - 1180 * kit.CANVAS_H / kit.CANVAS_W, 1180))
+hero.view(kit.View(243.9, 1080 - 1184.8 * kit.CANVAS_H / kit.CANVAS_W, 1184.8))
 
 # The terminal the agent works in.
 TX, TY, TW, TH = 330, 520, 520, 380
