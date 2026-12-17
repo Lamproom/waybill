@@ -203,10 +203,14 @@ ALT = (
     "outside closes the drawer."
 )
 
-hero = kit.Hero(T, STILL, ALT, changes={"custom/waybill": [(ASK, "needs"), (CLICK_OPTION + LAG, "calm")]})
+hero = kit.Hero(T, STILL, ALT, changes={
+    # The bar names the focused window: the agent's terminal.
+    "hyprland/window": [(0.0, "storefront")],
+    "custom/waybill": [(ASK, "needs"), (CLICK_OPTION + LAG, "calm")],
+})
 # The camera: the lamps, the drawer above them and the terminal beside it,
 # a faithful crop of the 1920x1080 desk.
-hero.view(kit.View(300, 1080 - 1100 * kit.CANVAS_H / kit.CANVAS_W, 1100))
+hero.view(kit.View(244, 1080 - 1180 * kit.CANVAS_H / kit.CANVAS_W, 1180))
 
 # The terminal the agent works in.
 TX, TY, TW, TH = 330, 520, 520, 380

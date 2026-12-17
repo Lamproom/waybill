@@ -49,12 +49,12 @@ text { white-space: pre; font-variant-ligatures: none; font-feature-settings: "l
 @keyframes k43 { 0.000% { opacity: 0; } 36.846% { opacity: 0; } 36.923% { opacity: .9; } 40.385% { opacity: 0; } 100.000% { opacity: 0; } }
 @keyframes k44 { 0.000% { transform: scale(.3); } 80.000% { transform: scale(.3); } 83.462% { transform: scale(1.7); } 83.538% { transform: scale(.3); } 100.000% { transform: scale(.3); } }
 @keyframes k45 { 0.000% { opacity: 0; } 79.923% { opacity: 0; } 80.000% { opacity: .9; } 83.462% { opacity: 0; } 100.000% { opacity: 0; } }
-@keyframes k46 { 0.000% { transform: translate(534.5px, 435.0px); } 16.538% { transform: translate(876.9px, 649.9px); } 22.308% { transform: translate(876.9px, 649.9px); } 33.462% { transform: translate(741.8px, 382.6px); } 39.231% { transform: translate(741.8px, 382.6px); } 76.538% { transform: translate(606.5px, 20.5px); } 82.308% { transform: translate(606.5px, 20.5px); } 95.385% { transform: translate(534.5px, 435.0px); } 100.000% { transform: translate(534.5px, 435.0px); } }
+@keyframes k46 { 0.000% { transform: translate(555.3px, 451.3px); } 16.538% { transform: translate(874.4px, 651.6px); } 22.308% { transform: translate(874.4px, 651.6px); } 33.462% { transform: translate(748.5px, 402.5px); } 39.231% { transform: translate(748.5px, 402.5px); } 76.538% { transform: translate(622.4px, 64.8px); } 82.308% { transform: translate(622.4px, 64.8px); } 95.385% { transform: translate(555.3px, 451.3px); } 100.000% { transform: translate(555.3px, 451.3px); } }
 @media (prefers-reduced-motion: reduce) { .a { animation: none !important; } }
 </style>
 <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14171c"/><stop offset="1" stop-color="#0d0f12"/></linearGradient><radialGradient id="haze" cx=".85" cy=".1" r=".7"><stop offset="0" stop-color="#88c0d0" stop-opacity=".08"/><stop offset="1" stop-color="#88c0d0" stop-opacity="0"/></radialGradient><linearGradient id="podsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22324a"/><stop offset="1" stop-color="#3b4f6b"/></linearGradient><linearGradient id="dusk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b2b4a"/><stop offset=".7" stop-color="#b8706a"/><stop offset="1" stop-color="#d08770"/></linearGradient><radialGradient id="glow"><stop offset="0" stop-color="#ebcb8b" stop-opacity=".55"/><stop offset="1" stop-color="#ebcb8b" stop-opacity="0"/></radialGradient><clipPath id="art"><rect width="100" height="100" rx="7"/></clipPath><symbol id="pod" viewBox="0 0 100 100"><g clip-path="url(#art)"><rect width="100" height="100" fill="url(#podsky)"/><circle cx="74" cy="26" r="13" fill="#ebcb8b" opacity=".9"/><circle cx="79" cy="22" r="12" fill="#22324a"/><path d="M18,66 A10,10 0 0 1 38,66" fill="none" stroke="#88c0d0" stroke-width="2.6" opacity="0.9"/><path d="M9,66 A19,19 0 0 1 47,66" fill="none" stroke="#88c0d0" stroke-width="2.6" opacity="0.6"/><path d="M0,66 A28,28 0 0 1 56,66" fill="none" stroke="#88c0d0" stroke-width="2.6" opacity="0.35"/><path d="M-9,66 A37,37 0 0 1 65,66" fill="none" stroke="#88c0d0" stroke-width="2.6" opacity="0.18"/><circle cx="28" cy="66" r="4.5" fill="#a3be8c"/><rect y="78" width="100" height="22" fill="#121a24"/><path d="M0,84 H100 M0,92 H100" stroke="#4c566a" stroke-width="1.6"/><rect x="4" y="82" width="3" height="12" fill="#3b4252"/><rect x="16" y="82" width="3" height="12" fill="#3b4252"/><rect x="28" y="82" width="3" height="12" fill="#3b4252"/><rect x="40" y="82" width="3" height="12" fill="#3b4252"/><rect x="52" y="82" width="3" height="12" fill="#3b4252"/><rect x="64" y="82" width="3" height="12" fill="#3b4252"/><rect x="76" y="82" width="3" height="12" fill="#3b4252"/><rect x="88" y="82" width="3" height="12" fill="#3b4252"/></g></symbol><symbol id="song" viewBox="0 0 100 100"><g clip-path="url(#art)"><rect width="100" height="100" fill="url(#dusk)"/><line x1="26" y1="0" x2="26" y2="31.0" stroke="#2e2235" stroke-width="1.2"/><circle cx="26" cy="40" r="18.0" fill="url(#glow)"/><rect x="20.0" y="31.0" width="12.0" height="18.0" rx="5.0" fill="#ebcb8b"/><rect x="20.0" y="39.0" width="12.0" height="2.0" fill="#d08770" opacity=".7"/><line x1="54" y1="0" x2="54" y2="16.8" stroke="#2e2235" stroke-width="1.2"/><circle cx="54" cy="28" r="22.5" fill="url(#glow)"/><rect x="46.5" y="16.8" width="15.0" height="22.5" rx="6.2" fill="#ebcb8b"/><rect x="46.5" y="26.8" width="15.0" height="2.5" fill="#d08770" opacity=".7"/><line x1="78" y1="0" x2="78" y2="38.4" stroke="#2e2235" stroke-width="1.2"/><circle cx="78" cy="46" r="15.3" fill="url(#glow)"/><rect x="72.9" y="38.4" width="10.2" height="15.3" rx="4.2" fill="#ebcb8b"/><rect x="72.9" y="45.1" width="10.2" height="1.7" fill="#d08770" opacity=".7"/><path d="M0,74 Q22,64 44,72 T100,68 V100 H0 Z" fill="#2e2235"/><rect y="80" width="100" height="20" fill="#3b4252" opacity=".55"/><path d="M18,86 h16 M48,90 h12 M70,85 h18" stroke="#ebcb8b" stroke-width="1.4" opacity=".55"/></g></symbol></defs>
 <rect width="1200" height="675" fill="#0d0f12"/>
-<g transform="scale(1.09091) translate(-300.00 -461.25)">
+<g transform="scale(1.01695) translate(-244.00 -416.25)">
 <rect width="1920" height="1080" fill="url(#bg)"/>
 <rect width="1920" height="1080" fill="url(#haze)"/>
 <rect x="330" y="520" width="520" height="380" rx="12" fill="#1d2025" stroke="#353a42"/>
@@ -95,7 +95,7 @@ text { white-space: pre; font-variant-ligatures: none; font-feature-settings: "l
 <text x="350.0" y="858.0" font-family="bar" font-size="13.5" fill="#a3be8c" text-anchor="start">  visit     Me: 10% for the first week</text>
 </g>
 <rect class="a" style="animation-name:k13" opacity="1" x="6.5" y="1040.5" width="233.9" height="33.0" rx="10" fill="rgba(40, 42, 46, 0.84)" stroke="rgba(76, 86, 106, 0.55)"/>
-<rect class="a" style="animation-name:k14" opacity="1" x="247.4" y="1040.5" width="182.1" height="33.0" rx="10" fill="rgba(40, 42, 46, 0.84)" stroke="rgba(76, 86, 106, 0.55)"/>
+<rect class="a" style="animation-name:k14" opacity="1" x="247.4" y="1040.5" width="220.6" height="33.0" rx="10" fill="rgba(40, 42, 46, 0.84)" stroke="rgba(76, 86, 106, 0.55)"/>
 <rect class="a" style="animation-name:k15" opacity="0" x="749.2" y="1040.5" width="292.0" height="33.0" rx="10" fill="rgba(40, 42, 46, 0.84)" stroke="rgba(76, 86, 106, 0.55)"/>
 <rect class="a" style="animation-name:k16" opacity="1" x="731.2" y="1040.5" width="292.0" height="33.0" rx="10" fill="rgba(40, 42, 46, 0.84)" stroke="rgba(76, 86, 106, 0.55)"/>
 <rect class="a" style="animation-name:k17" opacity="0" x="1048.2" y="1040.5" width="242.8" height="33.0" rx="10" fill="rgba(40, 42, 46, 0.84)" stroke="rgba(76, 86, 106, 0.55)"/>
@@ -116,7 +116,9 @@ text { white-space: pre; font-variant-ligatures: none; font-feature-settings: "l
 <text x="173.3" y="1062.4" font-family="bar" font-size="15.0" fill="#D8DEE9" text-anchor="start">  </text>
 </g>
 <g transform="translate(247.9 0)">
-<text x="12.0" y="1062.4" font-family="bar" font-size="15.0" fill="#D8DEE9" text-anchor="start">  ~/Sites/ledger</text>
+<g>
+<text x="12.0" y="1062.4" font-family="bar" font-size="15.0" fill="#D8DEE9" text-anchor="start">  ~/Sites/storefront</text>
+</g>
 </g>
 <g class="a" style="animation-name:k23" transform="translate(731.7 0)">
 <g class="a" style="animation-name:k24" opacity="1">
@@ -242,8 +244,8 @@ text { white-space: pre; font-variant-ligatures: none; font-feature-settings: "l
 </g></g>
 <rect class="a" style="animation-name:k12" opacity="0" x="898.8" y="798.0" width="162.4" height="28.0" rx="8" fill="#fff" fill-opacity=".16"/>
 </g>
-<circle class="a" style="animation-name:k40,k41;transform-box:fill-box;transform-origin:center" opacity="0" cx="876.9" cy="649.9" r="16" fill="none" stroke="#88c0d0" stroke-width="2.5"/>
-<circle class="a" style="animation-name:k42,k43;transform-box:fill-box;transform-origin:center" opacity="0" cx="741.8" cy="382.6" r="16" fill="none" stroke="#88c0d0" stroke-width="2.5"/>
-<circle class="a" style="animation-name:k44,k45;transform-box:fill-box;transform-origin:center" opacity="0" cx="606.5" cy="20.5" r="16" fill="none" stroke="#88c0d0" stroke-width="2.5"/>
-<g class="a" style="animation-name:k46;animation-timing-function:cubic-bezier(.45,0,.25,1)" transform="translate(876.9 649.9)"><path d="M0,0 L0,22 L6,17 L10,26 L14,24 L10,15 L18,15 Z" fill="#eceff4" stroke="#1d2024" stroke-width="1.4" stroke-linejoin="round"/></g>
+<circle class="a" style="animation-name:k40,k41;transform-box:fill-box;transform-origin:center" opacity="0" cx="874.4" cy="651.6" r="16" fill="none" stroke="#88c0d0" stroke-width="2.5"/>
+<circle class="a" style="animation-name:k42,k43;transform-box:fill-box;transform-origin:center" opacity="0" cx="748.5" cy="402.5" r="16" fill="none" stroke="#88c0d0" stroke-width="2.5"/>
+<circle class="a" style="animation-name:k44,k45;transform-box:fill-box;transform-origin:center" opacity="0" cx="622.4" cy="64.8" r="16" fill="none" stroke="#88c0d0" stroke-width="2.5"/>
+<g class="a" style="animation-name:k46;animation-timing-function:cubic-bezier(.45,0,.25,1)" transform="translate(874.4 651.6)"><path d="M0,0 L0,22 L6,17 L10,26 L14,24 L10,15 L18,15 Z" fill="#eceff4" stroke="#1d2024" stroke-width="1.4" stroke-linejoin="round"/></g>
 </svg>
