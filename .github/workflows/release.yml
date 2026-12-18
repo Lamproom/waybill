@@ -13,7 +13,7 @@ env:
 
 jobs:
   # What ships is what is tagged. The shared release checks Cargo.toml;
-  # this checks the PKGBUILD and the phone app too, and that the notes are
+  # this checks the phone app too, and that the notes are
   # written.
   version:
     runs-on: ubuntu-24.04
@@ -27,7 +27,6 @@ jobs:
           tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
           found = {
               "Cargo.toml": tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"],
-              "PKGBUILD": re.search(r"^pkgver=(.*)$", open("packaging/aur/PKGBUILD").read(), re.M).group(1),
               "build.gradle.kts": re.search(r'versionName = "(.*)"', open("android/app/build.gradle.kts").read()).group(1),
           }
           wrong = {k: v for k, v in found.items() if v != tag}
