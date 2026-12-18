@@ -54,7 +54,7 @@ in CI, where a skip outside Windows is a failure
 (`.github/scripts/taskwarrior.sh` is how Linux gets it there).
 
 A release is a `chore: release X.Y.Z` commit that moves the version in
-`Cargo.toml`, `Cargo.lock`, `packaging/aur/PKGBUILD` and
+`Cargo.toml`, `Cargo.lock` and
 `android/app/build.gradle.kts` (its `versionCode` too) and adds its notes in
 `docs/releases/X.Y.Z.md`, in plain words for the user: what they will
 notice, not the commits. A tag `vX.Y.Z` on it starts `release.yml`, which
@@ -173,3 +173,17 @@ what a port still owes; CI and the pre-push hook hold it to `platforms`.
 - A test that needs something one platform has (a Linux-only binary, Unix
   socket behavior, a POSIX shell, a path layout) is gated with `#[cfg(...)]`
   or skips elsewhere.
+
+## The installed copy
+
+This desk runs the released package, `lamproom-waybill-bin` from
+[Lamproom/pkgbuilds](https://github.com/Lamproom/pkgbuilds), in `/usr/bin`. After a
+release is published:
+
+```sh
+gh workflow run update.yml -R Lamproom/pkgbuilds   # or wait up to two hours
+paru -Sy --pkgbuilds && paru -S lamproom-waybill-bin
+```
+
+Never copy a build into `~/.local/bin`: a shell would find that one and the
+bar the other. Test a build from `target/`, isolated as above.

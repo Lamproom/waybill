@@ -176,6 +176,13 @@ same made-up list as `waybill-board --demo`.
 
 ## Install
 
+**On Arch**, add [Lamproom/pkgbuilds](https://github.com/Lamproom/pkgbuilds#install) to your paru config once, then:
+
+```sh
+paru -Sy --pkgbuilds && paru -S lamproom-waybill-bin
+waybill doctor
+```
+
 Each [release](https://github.com/Lamproom/waybill/releases/latest) has
 the two binaries for Linux (they need GTK 4.12 or newer, gtk4-layer-shell and
 Taskwarrior 3). To build them yourself you also need Rust:
