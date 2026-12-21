@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - name: Libraries
-        uses: Lamproom/bar-anchor/.github/actions/gtk4-layer-shell@v0.4.1
+        uses: Lamproom/bar-anchor/.github/actions/gtk4-layer-shell@v0.4.3
       - name: Taskwarrior
         run: .github/scripts/taskwarrior.sh
       - name: Test
@@ -58,7 +58,7 @@ jobs:
   # line only.
   release:
     needs: [version, test]
-    uses: Lamproom/bar-anchor/.github/workflows/release.yml@v0.4.1
+    uses: Lamproom/bar-anchor/.github/workflows/release.yml@v0.4.3
     permissions:
       contents: write
     with:
