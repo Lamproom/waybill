@@ -15,7 +15,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Lamproom/waybill/actions/workflows/ci.yml"><img src="https://github.com/Lamproom/waybill/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/Lamproom/waybill/releases/latest"><img src="https://img.shields.io/github/v/release/Lamproom/waybill?color=88c0d0&amp;label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/status-early%20(0.3)-ebcb8b" alt="Early, version 0.3">
   <img src="https://img.shields.io/badge/Linux%20%C2%B7%20macOS%20%C2%B7%20Windows%20%C2%B7%20Android-a3be8c" alt="Linux, macOS, Windows and Android">

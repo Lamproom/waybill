@@ -47,21 +47,19 @@ for whatever you change.
 
 `cargo build --workspace --locked`, `cargo test --workspace --locked`,
 `cargo clippy --workspace --all-targets -- -D warnings` and
-`cargo fmt --all -- --check`. CI runs all four. The board needs GTK 4.12 or
-newer and gtk4-layer-shell (bar-anchor's `gtk4-layer-shell` action is how
-CI gets it). The end-to-end tests need Taskwarrior 3 and skip without it, except
-in CI, where a skip outside Windows is a failure
-(`.github/scripts/taskwarrior.sh` is how Linux gets it there).
+`cargo fmt --all -- --check`. `.githooks/pre-push` runs these gates locally
+(there is no GitHub Actions CI). The board needs GTK 4.12 or newer and
+gtk4-layer-shell. The end-to-end tests need Taskwarrior 3 and skip without it.
 
 A release is a `chore: release X.Y.Z` commit that moves the version in
 `Cargo.toml`, `Cargo.lock` and
 `android/app/build.gradle.kts` (its `versionCode` too) and adds its notes in
 `docs/releases/X.Y.Z.md`, in plain words for the user: what they will
-notice, not the commits. A tag `vX.Y.Z` on it starts `release.yml`, which
-checks the tag against all of them and that the notes exist, runs the
-tests, then calls the release every drawer app shares (bar-anchor's
-`.github/workflows/release.yml`), which builds the binaries and publishes
-them with those notes. The APK is built here and added with
+notice, not the commits. Run `lamproom-release` (`~/Sites/bar-anchor/tools/release.sh`),
+which reads `release.toml`, verifies versions and notes, tests locally, builds
+Linux `x86_64` in Docker and Windows `x86_64` via `cargo-xwin`, publishes the
+GitHub release, updates `lamproom-pkgbuilds`, and installs locally. macOS and
+`aarch64` Linux build from source. The APK is built here and added with
 `gh release upload`, because an upgrade on a phone must be signed with the
 same key as the install.
 

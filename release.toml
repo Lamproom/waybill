@@ -1,0 +1,12 @@
+name = "waybill"
+bins = ["waybill", "waybill-board"]
+build_args = ["-p", "waybill", "-p", "waybill-board"]
+windows_bins = ["waybill"]
+windows_build_args = ["-p", "waybill"]
+windows_archive = "tar.gz"
+include = ["packaging/examples/config.toml"]
+linux_include = ["packaging/*.desktop", "packaging/*.service"]
+notes_file = "docs/releases/{version}.md"
+extra_version_checks = [
+  { file = "android/app/build.gradle.kts", regex = 'versionName = "([^"]+)"' },
+]
