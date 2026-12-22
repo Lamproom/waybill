@@ -89,7 +89,7 @@ data class Colors(
             tileHover = Color(0xff2f3339), border = Color(0xff363b43), fg = Color(0xffc5c8c6),
             bright = Color(0xffeceff4), dim = Color(0xff7c838e), accent = Color(0xff88c0d0),
             ok = Color(0xffa3be8c), warn = Color(0xffebcb8b), bad = Color(0xffbf616a),
-            violet = Color(0xffb48ead), orange = Color(0xffd08770), blue = Color(0xff81a1c1),
+            violet = Color(0xffb48ead), orange = Color(0xffe29980), blue = Color(0xff81a1c1),
             teal = Color(0xff8fbcbb),
         )
     }

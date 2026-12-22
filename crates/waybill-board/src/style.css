@@ -219,7 +219,7 @@ button.row.log-row:hover { background: @ba_tile; }
 .note-head { font-weight: bold; color: @ba_bright; margin-top: 6px; }
 .note-text { color: @ba_fg; }
 .code {
-  background: alpha(#000000, 0.28);
+  background: alpha(@ba_well, 0.85);
   border-radius: 8px;
   padding: 9px 11px;
   color: @ba_fg;
@@ -273,9 +273,9 @@ entry.prompt {
   padding: 5px 10px;
   caret-color: @ba_accent;
 }
-.detail entry.prompt { background: alpha(#000000, 0.25); margin-top: 6px; }
+.detail entry.prompt { background: alpha(@ba_well, 0.8); margin-top: 6px; }
 textview.editor, textview.editor text {
-  background: alpha(#000000, 0.25);
+  background: alpha(@ba_well, 0.8);
   color: @ba_fg;
   caret-color: @ba_accent;
 }

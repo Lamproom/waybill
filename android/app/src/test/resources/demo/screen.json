@@ -16712,7 +16712,7 @@
     "warn": "#ebcb8bff",
     "bad": "#ea858eff",
     "violet": "#b48eadff",
-    "orange": "#d08770ff",
+    "orange": "#e29980ff",
     "blue": "#81a1c1ff",
     "teal": "#8fbcbbff",
     "font": "monospace"
@@ -16722,7 +16722,7 @@
     "atlas": "#88c0d0ff",
     "docs-site": "#8fbcbbff",
     "homelab": "#b48eadff",
-    "ledger-api": "#d08770ff",
+    "ledger-api": "#e29980ff",
     "moonlight": "#88c0d0ff",
     "storefront": "#b48eadff"
   },
@@ -16745,7 +16745,7 @@
       "id": "invalid",
       "name": "Invalid",
       "glyph": "✕",
-      "color": "#d08770ff",
+      "color": "#e29980ff",
       "dropped": true
     },
     {

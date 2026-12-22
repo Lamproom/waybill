@@ -58,15 +58,6 @@ impl Serialize for Rgba {
     }
 }
 
-const fn rgb(hex: u32) -> Rgba {
-    Rgba(
-        ((hex >> 16) & 0xff) as f64 / 255.0,
-        ((hex >> 8) & 0xff) as f64 / 255.0,
-        (hex & 0xff) as f64 / 255.0,
-        1.0,
-    )
-}
-
 /// A shared color, opaque.
 const fn solid(c: Rgb) -> Rgba {
     let (r, g, b) = shared::unit(c);
@@ -104,33 +95,45 @@ pub struct Palette {
 
 impl Default for Palette {
     fn default() -> Self {
-        Palette {
-            panel: solid(shared::PANEL),
-            well: solid(shared::WELL),
-            tile: solid(shared::TILE),
-            tile_hover: solid(shared::TILE_HOVER),
-            border: solid(shared::BORDER),
-            fg: solid(shared::FG),
-            bright: solid(shared::BRIGHT),
-            dim: solid(shared::DIM),
-            accent: solid(shared::ACCENT),
-            ok: solid(shared::GO),
-            warn: solid(shared::CAUTION),
-            bad: solid(shared::STOP),
-            violet: solid(shared::VIOLET),
-            orange: rgb(0xd08770),
-            blue: rgb(0x81a1c1),
-            teal: rgb(0x8fbcbb),
-            font: "monospace".into(),
-        }
+        Self::for_theme(shared::ThemeId::Nord)
     }
 }
 
 impl Palette {
-    /// The shared palette, in the font `theme.font` names (the charts draw
+    /// Builds the palette for a specific Lamproom theme preset.
+    pub fn for_theme(id: shared::ThemeId) -> Self {
+        let p = shared::Palette::for_theme(id);
+        let teal = match id {
+            shared::ThemeId::Nord => (0x8f, 0xbc, 0xbb),
+            shared::ThemeId::Gruvbox => (0x68, 0x9d, 0x6a),
+            shared::ThemeId::Catppuccin => (0x94, 0xe2, 0xd5),
+            shared::ThemeId::Paper => (0x2d, 0x6a, 0x6a),
+        };
+        Palette {
+            panel: solid(p.panel),
+            well: solid(p.well),
+            tile: solid(p.tile),
+            tile_hover: solid(p.tile_hover),
+            border: solid(p.border),
+            fg: solid(p.fg),
+            bright: solid(p.bright),
+            dim: solid(p.dim),
+            accent: solid(p.accent),
+            ok: solid(p.go),
+            warn: solid(p.caution),
+            bad: solid(p.stop),
+            violet: solid(p.violet),
+            orange: solid(p.burn),
+            blue: solid(p.blue),
+            teal: solid(teal),
+            font: "monospace".into(),
+        }
+    }
+
+    /// The active Lamproom palette, in the font `theme.font` names (the charts draw
     /// their text in it too).
     pub fn from_config(cfg: &Config) -> Palette {
-        let mut p = Palette::default();
+        let mut p = Palette::for_theme(shared::active_theme());
         if let Some(f) = cfg.theme.font.as_deref().map(|f| f.replace('"', ""))
             && !f.trim().is_empty()
         {

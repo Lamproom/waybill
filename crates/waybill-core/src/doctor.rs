@@ -269,10 +269,12 @@ fn program_is(argv: &[String], name: &str) -> bool {
         .is_some_and(|n| n == name)
 }
 
-/// What is running: waybar, and the `waybill bar` module under it.
+/// What is running: waybar or gantry-bar, and the `waybill bar` module under it.
 pub fn running(procs: &[Vec<String>]) -> (bool, bool) {
     (
-        procs.iter().any(|a| program_is(a, "waybar")),
+        procs
+            .iter()
+            .any(|a| program_is(a, "waybar") || program_is(a, "gantry-bar")),
         procs
             .iter()
             .any(|a| program_is(a, "waybill") && a.get(1).is_some_and(|w| w == "bar")),
@@ -457,14 +459,22 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let board = dir.join("waybill-board");
         std::fs::write(&board, "").unwrap();
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
         let bare = "[Desktop Entry]\nExec=waybill-board\n";
         let on = dir.display().to_string();
-        assert_eq!(launcher_runs(bare, Some(&format!("/usr/bin:{on}"))), Ok(()));
-        assert!(launcher_runs(bare, Some("/usr/bin")).is_err());
+        assert_eq!(
+            launcher_runs(bare, Some(&format!("{}:{on}", empty.display()))),
+            Ok(())
+        );
+        assert!(launcher_runs(bare, Some(&empty.display().to_string())).is_err());
         // Without the session's PATH there is nothing to check against.
         assert_eq!(launcher_runs(bare, None), Ok(()));
         let full = format!("Exec={} --windowed\n", board.display());
-        assert_eq!(launcher_runs(&full, Some("/usr/bin")), Ok(()));
+        assert_eq!(
+            launcher_runs(&full, Some(&empty.display().to_string())),
+            Ok(())
+        );
         assert!(launcher_runs("Exec=/nowhere/waybill-board\n", None).is_err());
         assert!(launcher_runs("[Desktop Entry]\n", None).is_err());
         std::fs::remove_dir_all(&dir).unwrap();

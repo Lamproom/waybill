@@ -46,6 +46,8 @@ For screenshots and checking a layout without a desktop:
 thread_local! {
     /// Held for the life of the process.
     static WATCHES: RefCell<Vec<gio::FileMonitor>> = const { RefCell::new(Vec::new()) };
+    /// Live `@wb_*` CSS provider reloaded when `theme.json` or config changes.
+    static PALETTE_CSS: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
 }
 
 /// Gives `window` the drawers' shared look (bar-anchor's palette and base
@@ -57,18 +59,32 @@ pub fn install_look(window: &impl IsA<gtk::Window>) {
     bar_anchor::look::install(
         window,
         "waybill",
-        &format!("{}{STYLE}", palette.css()),
+        STYLE,
         Some(waybill_core::paths::style_file()),
     );
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(&palette.css());
+    gtk::style_context_add_provider_for_display(
+        &gtk::prelude::WidgetExt::display(window.as_ref()),
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
+    );
+    PALETTE_CSS.with(|slot| *slot.borrow_mut() = Some(provider));
     bar_anchor::look::set_font(cfg.theme.font.as_deref());
     crate::theme::set_current(palette);
 }
 
-/// The config changed: its font, for the widgets and the charts.
+/// The config or active Lamproom theme changed: CSS tokens, font, and charts.
 pub fn restyle() {
     let (cfg, _) = Config::load();
+    let palette = Palette::from_config(&cfg);
+    PALETTE_CSS.with(|slot| {
+        if let Some(provider) = slot.borrow().as_ref() {
+            provider.load_from_string(&palette.css());
+        }
+    });
     bar_anchor::look::set_font(cfg.theme.font.as_deref());
-    crate::theme::set_current(Palette::from_config(&cfg));
+    crate::theme::set_current(palette);
 }
 
 /// Watches a folder of the database or the notes. Their files have no
@@ -425,7 +441,10 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
             });
         }
         let tx = tx.clone();
-        config_watch = boot::watch_files([waybill_core::paths::config_file()], move || {
+        let watched = [waybill_core::paths::config_file()]
+            .into_iter()
+            .chain(bar_anchor::palette::theme_json_path());
+        config_watch = boot::watch_files(watched, move || {
             let _ = tx.send_blocking(Msg::Restyle);
         });
     }
