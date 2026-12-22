@@ -194,7 +194,7 @@ STILL = 3.6  # reduced motion: the drawer open, the decision waiting
 
 # The README's alt text says the same.
 ALT = (
-    "A dark desktop under a floating waybar of frosted pills, whose Waybill dot is dim. In a terminal an agent runs waybill ask "
+    "A dark desktop under a floating Gantry bar of frosted pills, whose Waybill dot is dim. In a terminal an agent runs waybill ask "
     "with two options for a launch discount, and the dot turns amber with a 1 beside it. A click opens the "
     "Waybill drawer out of it: three tasks wait on you, the decision first with its options as buttons, then a "
     "backup disk to swap and a foley recording, over a sparkline of the week's finished tasks. A click on the "
