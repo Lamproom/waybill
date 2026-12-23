@@ -62,7 +62,7 @@ impl LogView {
         tile.append(&head);
         let ribbon = Canvas::new(
             0,
-            96,
+            ui::scaled(96.0),
             Ribbon {
                 visits: vec![],
                 done: vec![],
@@ -77,7 +77,7 @@ impl LogView {
         root.append(&tile);
         root.append(&filters);
         root.append(&ui::scrolled(&list));
-        LogView {
+        let view = LogView {
             root,
             summary,
             ribbon,
@@ -88,7 +88,13 @@ impl LogView {
                 filter: Cell::new(Filter::All),
                 snap: RefCell::new(None),
             }),
-        }
+        };
+        view.apply_scale();
+        view
+    }
+
+    pub fn apply_scale(&self) {
+        self.ribbon.area.set_content_height(ui::scaled(96.0));
     }
 
     pub fn set(&self, s: &Snapshot) {
@@ -212,7 +218,7 @@ fn draw(rows: &Rc<Rows>) {
                     clock::day_label(day)
                 ),
             };
-            rows.list.append(&label(&name, &["section"]));
+            rows.list.append(&label(&name, &["section", "day-head"]));
         }
         rows.list.append(&row(s, e, &rows.tx));
     }

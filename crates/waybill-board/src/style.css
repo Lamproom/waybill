@@ -169,10 +169,18 @@ button.row.slim { padding: 6px 11px; border-radius: 9px; }
   background: @ba_well;
   border-radius: 16px;
   padding: 12px 10px 4px 10px;
+  min-width: 275px;
 }
 .lane-head { padding: 0 4px; }
 .lane-title { font-weight: bold; color: @ba_bright; }
-.lane-count { color: @ba_dim; font-weight: bold; }
+.lane-count {
+  color: @ba_dim;
+  font-weight: bold;
+  background: @ba_tile;
+  border: 1px solid alpha(@ba_border, 0.7);
+  border-radius: 999px;
+  padding: 0 8px;
+}
 .lane-list { padding: 2px 0 10px 0; }
 .sub-head { padding: 12px 4px 0 4px; font-size: 12px; }
 
@@ -244,6 +252,12 @@ button.filter.active { border-color: currentColor; background: alpha(@ba_fg, 0.1
 .big { font-size: 25px; font-weight: bold; }
 .glyph { font-size: 17px; }
 .fact { font-size: 28px; font-weight: bold; color: @ba_bright; }
+.desk-mark {
+  background: @ba_well;
+  border: 1px solid @ba_border;
+  border-radius: 10px;
+  padding: 6px 4px;
+}
 
 /* ---- lines ---- */
 .line-name { font-size: 16px; font-weight: bold; color: @ba_bright; }
@@ -252,6 +266,11 @@ flowboxchild { padding: 0; border-radius: 14px; outline: none; background: none;
 .lines .key { padding: 2px 6px 14px 6px; }
 
 /* ---- log ---- */
+.day-head {
+  margin-top: 14px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid alpha(@ba_border, 0.55);
+}
 .time { min-width: 48px; }
 .mark { min-width: 16px; }
 button.row.log-row { background: transparent; padding: 8px 12px; }
@@ -337,7 +356,7 @@ button.act.duplicate { color: @wb_duplicate; border-color: @wb_duplicate; }
 .stamp.invalid { border-color: @wb_invalid; background: alpha(@wb_invalid, 0.08); }
 .stamp.duplicate { border-color: @wb_duplicate; background: alpha(@wb_duplicate, 0.08); }
 button.act.small { padding: 2px 8px; border-radius: 6px; }
-.options { padding: 0 0 6px 78px; }
+.options { padding: 0 0 6px 84px; }
 checkbutton { color: @ba_fg; }
 
 entry.prompt {
@@ -396,6 +415,7 @@ popover.found > contents {
 
 /* ---- the Board's projects ---- */
 .board-bar { padding: 0 2px; }
+.bar-legend { font-size: 11.5px; color: @ba_dim; }
 .modes { background: @ba_well; border: 1px solid @ba_border; border-radius: 10px; padding: 3px; }
 .modes button {
   background: transparent; background-image: none; border: none; box-shadow: none;
@@ -473,6 +493,9 @@ window.drawer.scale-comfort .time { min-width: 54px; }
 window.drawer.scale-comfort .mark { min-width: 18px; }
 window.drawer.scale-comfort .drawer-why { padding-left: 50px; }
 window.drawer.scale-comfort .panel .options { padding-left: 50px; }
+window.drawer.scale-comfort .options { padding-left: 94px; }
+window.drawer.scale-comfort .bar-legend { font-size: 13px; }
+window.drawer.scale-comfort .lane { min-width: 300px; }
 
 window.drawer.scale-large .panel { padding: 18px 18px 0 18px; }
 window.drawer.scale-large .panel .headline { font-size: 21px; }
@@ -510,3 +533,6 @@ window.drawer.scale-large .time { min-width: 58px; }
 window.drawer.scale-large .mark { min-width: 20px; }
 window.drawer.scale-large .drawer-why { padding-left: 56px; }
 window.drawer.scale-large .panel .options { padding-left: 56px; }
+window.drawer.scale-large .options { padding-left: 102px; }
+window.drawer.scale-large .bar-legend { font-size: 14px; }
+window.drawer.scale-large .lane { min-width: 320px; }

@@ -13,6 +13,7 @@ use waybill_core::say::Action;
 
 pub struct DeskView {
     pub root: gtk::Box,
+    side: gtk::Box,
     headline: gtk::Label,
     list: gtk::Box,
     ring: Canvas<Ring>,
@@ -35,13 +36,12 @@ impl DeskView {
         main.set_hexpand(true);
 
         let side = vbox(12);
-        side.set_size_request(330, -1);
         let tile = vbox(10);
         tile.add_css_class("tile");
         tile.append(&label("Who the open work waits on", &["tile-title"]));
         let ring = Canvas::new(
             0,
-            210,
+            ui::scaled(210.0),
             Ring {
                 parts: vec![],
                 big: String::new(),
@@ -58,11 +58,12 @@ impl DeskView {
 
         root.append(&main);
         // It scrolls in a short window, and stays as narrow as it is.
-        let side = ui::scrolled(&side);
-        side.set_hexpand(false);
-        root.append(&side);
-        DeskView {
+        let side_scroll = ui::scrolled(&side);
+        side_scroll.set_hexpand(false);
+        root.append(&side_scroll);
+        let view = DeskView {
             root,
+            side,
             headline,
             list,
             ring,
@@ -70,7 +71,14 @@ impl DeskView {
             facts,
             tx,
             world,
-        }
+        };
+        view.apply_scale();
+        view
+    }
+
+    pub fn apply_scale(&self) {
+        self.side.set_size_request(ui::scaled(330.0), -1);
+        self.ring.area.set_content_height(ui::scaled(210.0));
     }
 
     pub fn set(&self, s: &Snapshot) {
@@ -105,9 +113,12 @@ impl DeskView {
                 // The options, one click each, straight from the note.
                 let options = self.world.options(c);
                 if !options.is_empty() {
-                    let strip = ui::hbox(6);
+                    let shown: Vec<&String> = options.iter().take(4).collect();
+                    let stack_opts = shown.len() > 2
+                        || shown.iter().map(|o| o.chars().count()).sum::<usize>() > 64;
+                    let strip = if stack_opts { vbox(5) } else { ui::hbox(6) };
                     strip.add_css_class("options");
-                    for option in options.iter().take(4) {
+                    for option in shown {
                         let b = gtk::Button::with_label(option);
                         b.add_css_class("act");
                         b.add_css_class(if c.pick.as_ref() == Some(option) {
@@ -115,9 +126,12 @@ impl DeskView {
                         } else {
                             "choice"
                         });
+                        if stack_opts {
+                            b.set_halign(gtk::Align::Start);
+                        }
                         if let Some(l) = b.child().and_downcast::<gtk::Label>() {
                             l.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                            l.set_max_width_chars(34);
+                            l.set_max_width_chars(44);
                         }
                         b.set_tooltip_text(Some(option));
                         let (tx, uuid, choice) = (self.tx.clone(), c.uuid.clone(), option.clone());
@@ -137,6 +151,8 @@ impl DeskView {
             self.list.append(&label("Picks to look over", &["section"]));
             for c in &desk.heads_ups {
                 self.list.append(&row(s, c, most, &self.tx));
+                let block = vbox(6);
+                block.add_css_class("options");
                 for h in &c.heads_ups {
                     let why = h
                         .why
@@ -148,41 +164,56 @@ impl DeskView {
                         &["small", "why", "heads-up"],
                         3,
                     );
-                    self.list.append(&line);
+                    block.append(&line);
                 }
-                let strip = ui::hbox(6);
-                strip.add_css_class("options");
+                let mut overturns: Vec<(String, String, String)> = Vec::new();
+                for h in &c.heads_ups {
+                    for option in h.options.iter().filter(|o| **o != h.pick) {
+                        overturns.push((
+                            format!("Overturn: {option}"),
+                            format!(
+                                "Overturn {}: file a task to redo it with {option}",
+                                h.question
+                            ),
+                            h.overturn_with(option),
+                        ));
+                    }
+                }
+                let total_chars: usize = "Keep the picks".len()
+                    + overturns.iter().map(|(l, _, _)| l.chars().count()).sum::<usize>();
+                let stack_opts = 1 + overturns.len() > 2 || total_chars > 64;
+                let strip = if stack_opts { vbox(5) } else { ui::hbox(6) };
                 let keep = gtk::Button::with_label("Keep the picks");
                 keep.add_css_class("act");
                 keep.add_css_class("pick");
+                if stack_opts {
+                    keep.set_halign(gtk::Align::Start);
+                }
                 let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
                 keep.connect_clicked(move |_| {
                     let _ = tx.send_blocking(Msg::Do(Action::Keep(uuid.clone())));
                 });
                 strip.append(&keep);
-                for h in &c.heads_ups {
-                    for option in h.options.iter().filter(|o| **o != h.pick) {
-                        let b = gtk::Button::with_label(&format!("Overturn: {option}"));
-                        b.add_css_class("act");
-                        b.add_css_class("choice");
-                        if let Some(l) = b.child().and_downcast::<gtk::Label>() {
-                            l.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                            l.set_max_width_chars(34);
-                        }
-                        b.set_tooltip_text(Some(&format!(
-                            "Overturn {}: file a task to redo it with {option}",
-                            h.question
-                        )));
-                        let (tx, uuid, o) =
-                            (self.tx.clone(), c.uuid.clone(), h.overturn_with(option));
-                        b.connect_clicked(move |_| {
-                            let _ = tx
-                                .send_blocking(Msg::Do(Action::Overturn(uuid.clone(), o.clone())));
-                        });
-                        strip.append(&b);
+                for (text, tip, o) in overturns {
+                    let b = gtk::Button::with_label(&text);
+                    b.add_css_class("act");
+                    b.add_css_class("choice");
+                    if stack_opts {
+                        b.set_halign(gtk::Align::Start);
                     }
+                    if let Some(l) = b.child().and_downcast::<gtk::Label>() {
+                        l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                        l.set_max_width_chars(44);
+                    }
+                    b.set_tooltip_text(Some(&tip));
+                    let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
+                    b.connect_clicked(move |_| {
+                        let _ = tx.send_blocking(Msg::Do(Action::Overturn(uuid.clone(), o.clone())));
+                    });
+                    strip.append(&b);
                 }
-                self.list.append(&strip);
+                block.append(&strip);
+                self.list.append(&block);
             }
         }
         if !desk.hands.is_empty() {
@@ -274,7 +305,8 @@ fn row(s: &Snapshot, c: &Card, most: usize, tx: &Tx) -> gtk::Button {
     let line = hbox(14);
 
     let mark = vbox(0);
-    mark.set_size_request(64, -1);
+    mark.add_css_class("desk-mark");
+    mark.set_size_request(ui::scaled(66.0), -1);
     mark.set_valign(gtk::Align::Center);
     if !c.frees.is_empty() {
         let n = label(&c.frees.len().to_string(), &["big", "num", "caution"]);
@@ -333,8 +365,8 @@ fn row(s: &Snapshot, c: &Card, most: usize, tx: &Tx) -> gtk::Button {
 
     if !c.frees.is_empty() {
         let bar = Canvas::new(
-            130,
-            8,
+            ui::scaled(130.0),
+            ui::scaled(9.0),
             vec![
                 (c.frees.len() as f64, pal.warn),
                 ((most - c.frees.len()) as f64, pal.fg.with_alpha(0.0)),

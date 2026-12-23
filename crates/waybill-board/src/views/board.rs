@@ -95,7 +95,7 @@ impl BoardView {
                 head.append(&ui::spring());
                 let count = label("0", &["lane-count", "num"]);
                 head.append(&count);
-                let mix = Canvas::new(0, 4, Vec::new(), |f, parts: &Vec<(f64, Rgba)>| {
+                let mix = Canvas::new(0, 6, Vec::new(), |f, parts: &Vec<(f64, Rgba)>| {
                     charts::split(f, parts)
                 });
                 mix.area.set_tooltip_text(Some(if *lane == Lane::Done {
@@ -141,7 +141,6 @@ impl BoardView {
         let projects = vbox(6);
         projects.add_css_class("overview");
         projects.set_halign(gtk::Align::Center);
-        projects.set_size_request(OVERVIEW_WIDTH, -1);
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .child(&projects)
@@ -159,6 +158,21 @@ impl BoardView {
         stack.add_named(&lanes, Some("lanes"));
         stack.set_visible_child_name("projects");
 
+        let legend = hbox(12);
+        legend.add_css_class("bar-legend");
+        for (class, name) in [
+            ("go", "doing"),
+            ("accent", "ready"),
+            ("violet", "decision"),
+            ("caution", "hands"),
+            ("plain", "held"),
+        ] {
+            let item = hbox(5);
+            item.append(&label("●", &["lamp", class]));
+            item.append(&label(name, &[]));
+            legend.append(&item);
+        }
+
         let modes = hbox(0);
         modes.add_css_class("modes");
         let mode_buttons: Vec<gtk::Button> = [("Projects", "projects"), ("Lanes", "lanes")]
@@ -173,8 +187,10 @@ impl BoardView {
             .collect();
         {
             let buttons = mode_buttons.clone();
+            let leg = legend.clone();
             stack.connect_visible_child_name_notify(move |st| {
                 let on = st.visible_child_name().map(|n| n.to_string());
+                leg.set_visible(on.as_deref() == Some("projects"));
                 for (b, name) in buttons.iter().zip(["projects", "lanes"]) {
                     if on.as_deref() == Some(name) {
                         b.add_css_class("active");
@@ -187,12 +203,13 @@ impl BoardView {
         }
         let bar = hbox(8);
         bar.add_css_class("board-bar");
+        bar.append(&legend);
         bar.append(&ui::spring());
         bar.append(&modes);
         bar.append(&label("p", &["key"]));
         outer.append(&bar);
         outer.append(&stack);
-        BoardView {
+        let view = BoardView {
             root: outer,
             columns,
             standing,
@@ -201,7 +218,14 @@ impl BoardView {
             stack,
             bars: RefCell::new(Vec::new()),
             first_send: RefCell::new(None),
-        }
+        };
+        view.apply_scale();
+        view
+    }
+
+    pub fn apply_scale(&self) {
+        self.projects
+            .set_size_request(ui::scaled(OVERVIEW_WIDTH as f64).min(1260), -1);
     }
 
     /// Swaps between the projects and the lanes (`p`).
@@ -417,16 +441,16 @@ fn row(
     let mid = vbox(5);
     mid.set_valign(gtk::Align::Center);
     let bar = Canvas::new(
-        BAR_WIDTH,
-        7,
+        ui::scaled(BAR_WIDTH as f64),
+        ui::scaled(8.0),
         lane_parts(r, g),
         |f, parts: &Vec<(f64, Rgba)>| charts::split(f, parts),
     );
     mid.append(&bar.area);
     let counts = label(&plan::counts(g), &["small", "num"]);
     counts.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    counts.set_width_chars(34);
-    counts.set_max_width_chars(34);
+    counts.set_width_chars(38);
+    counts.set_max_width_chars(44);
     counts.set_tooltip_text(Some(&plan::counts(g)));
     mid.append(&counts);
     line.append(&mid);
@@ -449,11 +473,11 @@ fn row(
     line.append(&l);
 
     let act = gtk::Button::new();
-    act.add_css_class("ghost");
+    act.add_css_class("act");
     act.set_valign(gtk::Align::Center);
     match g.verdict {
         Verdict::Send => {
-            act.add_css_class("send");
+            act.add_css_class("go");
             if first {
                 act.set_child(Some(&keyed_small("Send", "g")));
             } else {
@@ -464,7 +488,7 @@ fn row(
             act.connect_clicked(move |_| send(&root, &tx, &p, trusted));
         }
         Verdict::Picks => {
-            act.add_css_class("take");
+            act.add_css_class("pick");
             act.set_label(if g.picks.len() == 1 {
                 "Take it"
             } else {
@@ -499,6 +523,7 @@ fn row(
 
     // A click anywhere else on the row opens the card it is about.
     if let Some(c) = lead {
+        ui::named(&line, "glance", &c.uuid);
         let click = gtk::GestureClick::new();
         let (tx, uuid) = (tx.clone(), c.uuid.clone());
         click.connect_released(move |_, _, _, _| open(&tx, &uuid));
@@ -615,9 +640,12 @@ pub fn card(s: &Snapshot, c: &Card, tx: &Tx) -> gtk::Button {
         ));
         foot.append(&ui::spring());
         if c.activity.iter().any(|v| *v > 0) {
-            let bars = Canvas::new(48, 12, c.activity.clone(), |f, d: &Vec<u16>| {
-                charts::activity(f, d)
-            });
+            let bars = Canvas::new(
+                ui::scaled(48.0),
+                ui::scaled(12.0),
+                c.activity.clone(),
+                |f, d: &Vec<u16>| charts::activity(f, d),
+            );
             bars.area.set_valign(gtk::Align::Center);
             foot.append(&bars.area);
         }

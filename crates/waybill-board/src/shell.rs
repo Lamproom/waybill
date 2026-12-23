@@ -598,6 +598,9 @@ impl Shell {
                 self.spark.widget().set_content_width(ui::scaled(90.0));
                 self.spark.widget().set_content_height(ui::scaled(24.0));
                 self.detail.apply_scale();
+                self.board.apply_scale();
+                self.desk.apply_scale();
+                self.log.apply_scale();
                 self.refresh();
             }
             Msg::Do(action) => self.act(action, None),
