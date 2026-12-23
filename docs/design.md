@@ -299,7 +299,7 @@ what the current view is for and prints the keys.
 
 Clicking a card, a desk row, a log row or a stop opens the **card pane**,
 which slides over the right edge of the view so the view under it never
-reflows. `Esc` closes it, after leaving any field in it (a note being
+reflows, and marks the open card `.selected` in the view behind it. `Esc` closes it, after leaving any field in it (a note being
 edited, the new-task form), and with no card open closes the board. The
 keys follow the convention every drawer shares (bar-anchor's `keys`):
 `Tab`/`Shift+Tab` and `1` to `5` switch views, from a field too, `/` goes to
@@ -309,7 +309,8 @@ waits on (each a button to that card), the note and the visits.
 
 The Board view has two faces, swapped with `p` or the switch at its top
 right. It opens on **Projects**: the roster in one centered column, headed
-by two sentences ("13 projects have work an agent can take. 5 need your
+by a color legend (`doing`, `ready`, `decision`, `hands`, `held`) and
+two sentences ("13 projects have work an agent can take. 5 need your
 hands.") and grouped under each verdict. A project is one row: its name,
 its open cards as a bar on the roster's shared scale with the line
 `plan::counts` writes under it ("6 ready · frees 9 · +1 decision"), the
@@ -317,6 +318,10 @@ card the verdict is about (a click on the row opens it), and Send or Take
 when there is something to do. Waiting projects come last, dimmed.
 **Lanes** is the kanban: the five lanes below. With no card open `g`
 copies the go line of the first project to send.
+
+On **Lines**, chains with four or more columns span the full width above
+the two-column grid so stops never crowd, and hovering a stop shows its
+details in a tooltip.
 
 The note is laid out by `note.rs`, which reads headings, paragraphs,
 bullets, `- [ ]` checkboxes, fenced code, inline code and bold. It is not a
@@ -377,6 +382,10 @@ a failure. A project's color is separate: a stable pick from six hues,
 shared by a dotted family (`plos.db` and `plos.origins`).
 
 The board watches its config and takes a new `theme.font` when it changes.
+It also watches `~/.config/bar-anchor/config.toml` and applies the active
+suite scale (`default`, `comfort`, or `large`) live to both CSS
+(`scale-comfort` / `scale-large` classes) and Cairo chart dimensions and
+labels.
 
 ## Config
 
@@ -752,11 +761,12 @@ the compositor its mouse binds back before the drawer exits.
 
 The drawer is a layer-shell overlay (namespace `waybill`) holding one panel,
 placed at the anchor and opened out of the icon by bar-anchor's
-`drawer::Drawer`, which every drawer in the suite shares. Its header carries the roster's tally ("3 to send · 1
-running"), with the projects to send in its tooltip. Open alarms come first, under a red "Something broke." in the
-headline, then decisions, each with up to three option buttons, then the
-user's tasks by what they free. A click on a row opens the
-board on that card (`waybill-board --card <uuid>`). Esc closes it.
+`drawer::Drawer`, which every drawer in the suite shares (along with its
+`scale`, `auto_width`, `scrim`, and `panel_alpha` settings). Its header carries the roster's tally ("3 to send · 1
+running"), with the projects to send in its tooltip, and an `Open board` button (`b`). Open alarms come first, under a red "Something broke." in the
+headline, then decisions with their rationale (`Why the pick:` or `Left to you:`) and up to three option buttons (stacked when labels are long or there are three), then the
+user's tasks by what they free, each with a recessed mark badge and a one-line `then:` summary of what it unblocks. The shared footer shows key hints (`b` open board, `Esc` close) and action toasts. A click on a row opens the
+board on that card (`waybill-board --card <uuid>`). Esc closes it and `b` opens the board.
 Under a compositor without layer-shell it opens as a plain window.
 
 A click anywhere outside the panel, on any monitor, closes the drawer and

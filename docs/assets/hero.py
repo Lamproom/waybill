@@ -66,6 +66,7 @@ class Card:
     alarm: bool = False
     options: tuple = ()  # a decision's options, the asking agent's pick first
     pick: str = ""
+    then: str = ""
 
 
 @dataclass(frozen=True)
@@ -103,8 +104,8 @@ RULED = Desk("go", "1 to send \u00b7 1 your hands \u00b7 3 running", "2 tasks wa
 
 
 def card_row(c: Card, spot: str) -> kit.Button:
-    """Drawer::row: the mark, the title over the project, priority and
-    what it frees."""
+    """Drawer::row: the recessed mark badge, the title over project, priority
+    and decision chip, plus the optional `then:` line."""
     if c.alarm:
         mark = kit.Label("\u25cf", "stop")
     elif c.frees:
@@ -113,27 +114,40 @@ def card_row(c: Card, spot: str) -> kit.Button:
         mark = kit.Label("\u25c6", "violet")
     else:
         mark = kit.Label("\u25a0", "caution small")
-    mark.size, mark.xalign = (22, -1), 0.5
+    mark.vexpand, mark.valign, mark.xalign = True, "center", 0.5
+    badge = kit.VBox([mark], 0, "d-mark", valign="center")
+    badge.size = (32, 32)
     meta = [kit.Label([("\u25cf", project_color(c.project)), (f" {c.project}",)], "project", ellipsize=True),
             kit.chip(c.priority, f"pri-{c.priority.lower()}")]
-    if c.frees:
-        meta.append(kit.chip(f"frees {c.frees}", "caution"))
-    mid = kit.VBox([kit.Label(c.title, "row-title", ellipsize=True), kit.HBox(meta, 6)], 2, hexpand=True)
-    return kit.Button(kit.HBox([mark, mid], 10), "row", spot=spot)
+    if c.decision:
+        meta.append(kit.chip("decision", "violet"))
+    mid_rows = [kit.Label(c.title, "row-title", ellipsize=True), kit.HBox(meta, 6)]
+    if c.frees and c.then:
+        mid_rows.append(kit.Label(f"then: {c.then}", ["dim", "small"], ellipsize=True))
+    mid = kit.VBox(mid_rows, 2, hexpand=True)
+    return kit.Button(kit.HBox([badge, mid], 10), "row", spot=spot)
 
 
 def options(c: Card) -> kit.Box:
     """A decision's options as buttons, the pick first (at most three)."""
+    shown = c.options[:3]
+    fits_row = len(shown) <= 2 and all(len(o) <= 22 for o in shown)
     buttons = []
-    for k, o in enumerate(c.options[:3]):
-        label = kit.Label(o, ellipsize=True, max_chars=18, xalign=0.5)
+    for k, o in enumerate(shown):
+        if fits_row:
+            label = kit.Label(o, ellipsize=True, max_chars=24, xalign=0.5)
+        else:
+            label = kit.Label(o, ellipsize=True, max_chars=46, xalign=0.0)
         buttons.append(kit.Button(label, ["act", "pick" if o == c.pick else "choice"], spot=f"option:{k}"))
-    return kit.HBox(buttons, 6, "options")
+    if fits_row:
+        return kit.HBox(buttons, 6, "options")
+    return kit.VBox(buttons, 5, "options")
 
 
 def panel(d: Desk) -> kit.Drawn:
+    open_board = kit.HBox([kit.Label("Open board"), kit.Label("b", "key")], 6)
     header = kit.header("WAYBILL", sub=d.tally, status=d.status,
-                        extra=[kit.Button("Open the board", "act", valign="center", spot="board")])
+                        extra=[kit.Button(open_board, "act", valign="center", spot="board")])
     headline = kit.Label([(d.count,)] + ([(f" {d.holding}", "caution")] if d.holding else []), "headline",
                          wrap=True, lines=3, hexpand=True)
     rows, i = [], 0
@@ -147,13 +161,12 @@ def panel(d: Desk) -> kit.Drawn:
     if d.more:
         rows.append(kit.Label(f"and {d.more} more on the board", "dim small"))
     week = kit.HBox([
-        kit.Spark(d.spark[-SPARK_DAYS:], width=150, height=30, status="go", slots=SPARK_DAYS, valign="center"),
+        kit.Spark(d.spark[-SPARK_DAYS:], width=150, height=32, status="go", slots=SPARK_DAYS, valign="center"),
         kit.Label(f"{d.today} finished today, {d.week} this week. {d.added} added.", "small", wrap=True, lines=2,
                   hexpand=True),
-    ], 12, "tile")
-    body = [header, headline, kit.VBox(rows, 5), week]
-    if d.said:
-        body.append(kit.notice(d.said))
+    ], 12, ["tile", "drawer-spark"])
+    tail = kit.footer(toast=d.said) if d.said else kit.footer(hints=[("b", "open board"), ("Esc", "close")])
+    body = [header, headline, kit.VBox(rows, 6), week, tail]
     return kit.Panel(LOOK, "waybill", DRAWER_W, body, spacing=10).draw()
 
 
