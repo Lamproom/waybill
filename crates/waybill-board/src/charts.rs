@@ -41,6 +41,8 @@ pub struct Frame<'a> {
     pub pal: Palette,
     /// Seconds since the canvas was made, for things that pulse.
     pub beat: f64,
+    /// Active bar-anchor scale factor (1.0 default, 1.15 comfort, 1.25 large).
+    pub scale: f64,
 }
 
 impl Frame<'_> {
@@ -102,24 +104,31 @@ impl Frame<'_> {
 
     /// A small box of lines next to the pointer, kept inside the canvas.
     fn tooltip(&self, x: f64, y: f64, lines: &[(String, Rgba)]) {
-        self.font(11.0, false);
-        let w = lines.iter().map(|(l, _)| self.width(l)).fold(0.0, f64::max) + 18.0;
-        let h = lines.len() as f64 * 16.0 + 10.0;
+        let s = self.scale;
+        let lh = 17.0 * s;
+        self.font(11.5 * s, false);
+        let w = lines.iter().map(|(l, _)| self.width(l)).fold(0.0, f64::max) + 20.0 * s;
+        let h = lines.len() as f64 * lh + 12.0 * s;
         let x = if x + 14.0 + w > self.w {
             x - 14.0 - w
         } else {
             x + 14.0
         };
         let y = (y - h / 2.0).clamp(2.0, (self.h - h - 2.0).max(2.0));
-        self.round_rect(x, y, w, h, 6.0);
-        self.ink(self.pal.well, 0.96);
+        self.round_rect(x, y, w, h, 7.0);
+        self.ink(self.pal.well, 0.97);
         let _ = self.cr.fill_preserve();
         self.ink(self.pal.border, 1.0);
         self.cr.set_line_width(1.0);
         self.stroke();
         for (i, (line, color)) in lines.iter().enumerate() {
             self.ink(*color, 1.0);
-            self.text(line, x + 9.0, y + 17.0 + i as f64 * 16.0, Align::Left);
+            self.text(
+                line,
+                x + 10.0 * s,
+                y + 16.5 * s + i as f64 * lh,
+                Align::Left,
+            );
         }
     }
 }
@@ -187,6 +196,7 @@ impl<T: 'static> Canvas<T> {
                 } else {
                     0.0
                 },
+                scale: theme::scale(),
             };
             draw(&frame, &d.borrow());
         });
@@ -318,7 +328,8 @@ fn axes(f: &Frame, p: &Plot, days: &[DayStat], below: f64) {
             f.fill();
         }
     }
-    f.font(10.0, false);
+    let s = f.scale;
+    f.font(10.5 * s, false);
     f.cr.set_line_width(1.0);
     for k in 0..=4 {
         let v = p.top * k as f64 / 4.0;
@@ -328,7 +339,12 @@ fn axes(f: &Frame, p: &Plot, days: &[DayStat], below: f64) {
         f.cr.line_to(p.x0 + p.w, y);
         f.stroke();
         f.ink(f.pal.dim, 1.0);
-        f.text(&format!("{}", v.round()), p.x0 - 8.0, y + 3.5, Align::Right);
+        f.text(
+            &format!("{}", v.round()),
+            p.x0 - 9.0 * s,
+            y + 3.5 * s,
+            Align::Right,
+        );
     }
     for (i, d) in days.iter().enumerate() {
         if d.weekday == 0 {
@@ -336,7 +352,7 @@ fn axes(f: &Frame, p: &Plot, days: &[DayStat], below: f64) {
             f.text(
                 &d.label,
                 p.x(i, n),
-                p.y0 + p.h + below + 16.0,
+                p.y0 + p.h + below + 18.0 * s,
                 Align::Center,
             );
         }
@@ -370,14 +386,15 @@ fn line(f: &Frame, pts: &[(f64, f64)], color: Rgba, width: f64) {
 
 /// A dot with a soft ring around it: the end of a line, or a hovered point.
 fn bead(f: &Frame, x: f64, y: f64, color: Rgba) {
+    let k = f.scale.sqrt();
     f.ink(color, 0.22);
-    f.cr.arc(x, y, 7.0, 0.0, TAU);
+    f.cr.arc(x, y, 7.5 * k, 0.0, TAU);
     f.fill();
     f.ink(f.pal.panel, 1.0);
-    f.cr.arc(x, y, 4.0, 0.0, TAU);
+    f.cr.arc(x, y, 4.2 * k, 0.0, TAU);
     f.fill();
     f.ink(color, 1.0);
-    f.cr.arc(x, y, 2.8, 0.0, TAU);
+    f.cr.arc(x, y, 3.0 * k, 0.0, TAU);
     f.fill();
 }
 
@@ -391,14 +408,16 @@ fn nearest(f: &Frame, p: &Plot, n: usize) -> Option<usize> {
 }
 
 fn legend(f: &Frame, x: f64, y: f64, items: &[(&str, Rgba)]) {
-    f.font(10.5, false);
+    let s = f.scale;
+    f.font(11.0 * s, false);
+    let sw = 10.0 * s;
     let mut x = x;
     for (name, color) in items {
         f.ink(*color, 1.0);
-        f.round_rect(x, y - 8.0, 10.0, 10.0, 3.0);
+        f.round_rect(x, y - sw * 0.85, sw, sw, 3.0);
         f.fill();
         f.ink(f.pal.fg, 1.0);
-        x += 16.0 + f.text(name, x + 15.0, y + 1.0, Align::Left) + 14.0;
+        x += sw + 6.0 * s + f.text(name, x + sw + 5.0 * s, y + s, Align::Left) + 16.0 * s;
     }
 }
 
@@ -406,17 +425,20 @@ fn legend(f: &Frame, x: f64, y: f64, items: &[(&str, Rgba)]) {
 /// line, stacked by reason, so a day of tidying reads as tidying and not
 /// as a day of shipping.
 pub fn flow(f: &Frame, days: &[DayStat]) {
+    let s = f.scale;
     let most_dropped = days.iter().map(|d| d.drops.total()).max().unwrap_or(0);
-    let room = f.h - 56.0;
+    let x0 = (42.0 * s).round();
+    let y0 = (32.0 * s).round();
+    let room = f.h - (60.0 * s).round();
     let band = if most_dropped > 0 {
         (room * 0.26).round()
     } else {
         0.0
     };
     let p = Plot {
-        x0: 40.0,
-        y0: 30.0,
-        w: f.w - 56.0,
+        x0,
+        y0,
+        w: f.w - x0 - 16.0,
         h: room - band,
         top: nice(days.iter().map(|d| d.done.max(d.added)).max().unwrap_or(0) as f64),
     };
@@ -433,11 +455,11 @@ pub fn flow(f: &Frame, days: &[DayStat]) {
         .collect();
     let finished = f.pal.outcome(Outcome::Done);
     area(f, &p, &done, finished, 1.0);
-    f.cr.set_dash(&[2.0, 4.0], 0.0);
+    f.cr.set_dash(&[2.5, 4.5], 0.0);
     f.cr.set_line_cap(cairo::LineCap::Round);
-    line(f, &added, f.pal.warn, 1.6);
+    line(f, &added, f.pal.warn, 1.8);
     f.cr.set_dash(&[], 0.0);
-    line(f, &done, finished, 2.2);
+    line(f, &done, finished, 2.4);
 
     // The drops, under the line.
     let base = p.y0 + p.h;
@@ -463,11 +485,11 @@ pub fn flow(f: &Frame, days: &[DayStat]) {
                 }
             }
         }
-        f.font(10.0, false);
+        f.font(10.5 * s, false);
         f.ink(f.pal.dim, 1.0);
         f.text(
             &format!("{}", top.round()),
-            p.x0 - 8.0,
+            p.x0 - 9.0 * s,
             base + band - 2.0,
             Align::Right,
         );
@@ -479,7 +501,7 @@ pub fn flow(f: &Frame, days: &[DayStat]) {
             keys.push((o.name(), f.pal.outcome(o)));
         }
     }
-    legend(f, p.x0, 14.0, &keys);
+    legend(f, p.x0, 15.0 * s, &keys);
     match nearest(f, &p, n) {
         Some(i) => {
             let x = done[i].0;
@@ -515,11 +537,14 @@ pub fn flow(f: &Frame, days: &[DayStat]) {
 
 /// Open work at the end of each day, the user's stacked on the agents'.
 pub fn open_work(f: &Frame, days: &[DayStat]) {
+    let s = f.scale;
+    let x0 = (42.0 * s).round();
+    let y0 = (32.0 * s).round();
     let p = Plot {
-        x0: 40.0,
-        y0: 30.0,
-        w: f.w - 56.0,
-        h: f.h - 56.0,
+        x0,
+        y0,
+        w: f.w - x0 - 16.0,
+        h: f.h - (60.0 * s).round(),
         top: nice(
             days.iter()
                 .map(|d| d.open_yours + d.open_agents)
@@ -552,12 +577,12 @@ pub fn open_work(f: &Frame, days: &[DayStat]) {
     f.ink(f.pal.warn, 0.30);
     f.fill();
     area(f, &p, &agents, f.pal.accent, 0.8);
-    line(f, &agents, f.pal.accent, 1.8);
-    line(f, &both, f.pal.warn, 1.8);
+    line(f, &agents, f.pal.accent, 2.0);
+    line(f, &both, f.pal.warn, 2.0);
     legend(
         f,
         p.x0,
-        14.0,
+        15.0 * s,
         &[
             ("waiting on you", f.pal.warn),
             ("waiting on agents", f.pal.accent),
@@ -590,23 +615,24 @@ pub fn open_work(f: &Frame, days: &[DayStat]) {
 
 /// Visits by weekday and hour.
 pub fn punch(f: &Frame, grid: &[Vec<u32>]) {
-    let (x0, y0) = (40.0, 8.0);
+    let s = f.scale;
+    let (x0, y0) = ((42.0 * s).round(), 8.0);
     let cell = ((f.w - x0 - 8.0) / 24.0)
-        .min((f.h - y0 - 22.0) / 7.0)
+        .min((f.h - y0 - (24.0 * s).round()) / 7.0)
         .max(4.0);
     let gap = (cell * 0.14).max(1.5);
     let max = grid.iter().flatten().copied().max().unwrap_or(0).max(1) as f64;
     let width = cell * 24.0;
     let x0 = x0 + ((f.w - x0 - 8.0 - width) / 2.0).max(0.0);
-    f.font(10.0, false);
+    f.font(10.5 * s, false);
     let mut tip = None;
     for (row, hours) in grid.iter().enumerate().take(7) {
         let y = y0 + row as f64 * cell;
         f.ink(f.pal.dim, 1.0);
         f.text(
             waybill_core::clock::WEEKDAYS[row],
-            x0 - 8.0,
-            y + cell / 2.0 + 3.5,
+            x0 - 9.0 * s,
+            y + cell / 2.0 + 3.5 * s,
             Align::Right,
         );
         for (hour, &v) in hours.iter().enumerate().take(24) {
@@ -646,7 +672,7 @@ pub fn punch(f: &Frame, grid: &[Vec<u32>]) {
         f.text(
             &format!("{hour:02}"),
             x0 + (hour as f64 + 0.5) * cell,
-            y0 + 7.0 * cell + 15.0,
+            y0 + 7.0 * cell + 17.0 * s,
             Align::Center,
         );
     }
@@ -701,23 +727,37 @@ pub fn ring(f: &Frame, r: &Ring) {
             at += sweep;
         }
     }
-    f.font(radius * 0.46, true);
+    let s = f.scale;
+    f.font(radius * 0.44, true);
     f.ink(f.pal.bright, 1.0);
     f.text(&r.big, cx, cy + radius * 0.10, Align::Center);
-    f.font(10.5, false);
+    let mut sub_fs = 11.0 * s;
+    f.font(sub_fs, false);
+    let inner = (radius - thick) * 1.84;
+    let w = f.width(&r.small);
+    if w > inner && w > 0.0 {
+        sub_fs *= inner / w;
+        f.font(sub_fs, false);
+    }
     f.ink(f.pal.dim, 1.0);
-    f.text(&r.small, cx, cy + radius * 0.10 + 17.0, Align::Center);
+    f.text(
+        &r.small,
+        cx,
+        cy + radius * 0.10 + (18.0 * s).min(radius * 0.34),
+        Align::Center,
+    );
 }
 
 /// How long tasks lived: one bar per bucket, and beside it an outline for
 /// the drops that lived that long.
 pub fn cycle(f: &Frame, buckets: &[Bucket]) {
+    let s = f.scale;
     let n = buckets.len().max(1) as f64;
     let any_drops = buckets.iter().any(|b| b.drops > 0);
     let (x0, y0, h) = (
         8.0,
-        if any_drops { 34.0 } else { 22.0 },
-        f.h - if any_drops { 58.0 } else { 46.0 },
+        (if any_drops { 36.0 } else { 24.0 }) * s,
+        f.h - (if any_drops { 62.0 } else { 50.0 }) * s,
     );
     let slot = (f.w - 16.0) / n;
     let bar = (slot * if any_drops { 0.36 } else { 0.62 }).min(64.0);
@@ -733,7 +773,12 @@ pub fn cycle(f: &Frame, buckets: &[Bucket]) {
     let finished = f.pal.outcome(Outcome::Done);
     let gone = f.pal.fg.with_alpha(0.55);
     if any_drops {
-        legend(f, x0, 14.0, &[("finished", finished), ("dropped", gone)]);
+        legend(
+            f,
+            x0,
+            15.0 * s,
+            &[("finished", finished), ("dropped", gone)],
+        );
     }
     for (i, b) in buckets.iter().enumerate() {
         let x = x0 + slot * i as f64 + (slot - pair) / 2.0;
@@ -749,14 +794,14 @@ pub fn cycle(f: &Frame, buckets: &[Bucket]) {
         f.round_rect(x, y, bar, bh, 5.0);
         let _ = f.cr.set_source(&g);
         f.fill();
-        f.font(11.0, true);
+        f.font(11.5 * s, true);
         f.ink(f.pal.bright, 1.0);
         let shown = if hot && total > 0 {
             format!("{}%", (b.count as f64 / total as f64 * 100.0).round())
         } else {
             b.count.to_string()
         };
-        f.text(&shown, x + bar / 2.0, y - 6.0, Align::Center);
+        f.text(&shown, x + bar / 2.0, y - 6.0 * s, Align::Center);
         // A drop is an outline beside it: it lived, but nothing shipped.
         if b.drops > 0 {
             let dx = x + bar + gap;
@@ -768,18 +813,18 @@ pub fn cycle(f: &Frame, buckets: &[Bucket]) {
             f.cr.set_line_width(1.2);
             f.stroke();
             f.cr.set_dash(&[], 0.0);
-            f.font(10.0, false);
+            f.font(10.5 * s, false);
             f.ink(f.pal.dim, 1.0);
             f.text(
                 &b.drops.to_string(),
                 dx + bar / 2.0,
-                dy - 6.0,
+                dy - 6.0 * s,
                 Align::Center,
             );
         }
-        f.font(10.0, false);
+        f.font(10.5 * s, false);
         f.ink(f.pal.dim, 1.0);
-        f.text(&b.label, x + pair / 2.0, y0 + h + 16.0, Align::Center);
+        f.text(&b.label, x + pair / 2.0, y0 + h + 18.0 * s, Align::Center);
     }
     f.ink(f.pal.fg, 0.22);
     f.cr.set_line_width(1.0);
@@ -881,10 +926,11 @@ pub fn ribbon(f: &Frame, r: &Ribbon) {
     if n == 0 {
         return;
     }
-    let (x0, y0, h) = (4.0, 16.0, f.h - 40.0);
+    let s = f.scale;
+    let (x0, y0, h) = (4.0, (18.0 * s).round(), f.h - (44.0 * s).round());
     let slot = (f.w - 8.0) / n as f64;
     let max = r.visits.iter().copied().max().unwrap_or(0).max(1) as f64;
-    f.font(10.0, false);
+    f.font(10.5 * s, false);
     for (at, label) in &r.days {
         let x = (x0 + *at as f64 * slot).round() + 0.5;
         f.ink(f.pal.fg, 0.12);
@@ -893,7 +939,7 @@ pub fn ribbon(f: &Frame, r: &Ribbon) {
         f.cr.line_to(x, y0 + h + 4.0);
         f.stroke();
         f.ink(f.pal.dim, 1.0);
-        f.text(label, x + 5.0, y0 + h + 18.0, Align::Left);
+        f.text(label, x + 5.0, y0 + h + 19.0 * s, Align::Left);
     }
     let mut tip = None;
     for i in 0..n {
@@ -910,8 +956,15 @@ pub fn ribbon(f: &Frame, r: &Ribbon) {
             f.fill();
         }
         if r.done.get(i).copied().unwrap_or(0) > 0 {
+            let k = s.sqrt();
             f.ink(f.pal.ok, 1.0);
-            f.cr.arc(x + slot / 2.0, 9.0, (slot / 2.6).clamp(1.5, 3.0), 0.0, TAU);
+            f.cr.arc(
+                x + slot / 2.0,
+                9.0 * s,
+                (slot / 2.5).clamp(1.8 * k, 3.4 * k),
+                0.0,
+                TAU,
+            );
             f.fill();
         }
         if hot {
@@ -955,33 +1008,42 @@ pub const RAIL_DY: f64 = 86.0;
 const RAIL_X0: f64 = 96.0;
 const RAIL_Y0: f64 = 30.0;
 
-pub fn rail_size(line: &Line) -> (i32, i32) {
+pub fn rail_size(line: &Line, scale: f64) -> (i32, i32) {
+    let dx = RAIL_DX * scale;
+    let dy = RAIL_DY * scale;
+    let x0 = RAIL_X0 * scale;
+    let y0 = RAIL_Y0 * scale;
     (
-        (RAIL_X0 * 2.0 + (line.cols.max(1) - 1) as f64 * RAIL_DX) as i32,
-        (RAIL_Y0 + 52.0 + (line.tracks.max(1) - 1) as f64 * RAIL_DY) as i32,
+        (x0 * 2.0 + (line.cols.max(1) - 1) as f64 * dx).round() as i32,
+        (y0 + 58.0 * scale + (line.tracks.max(1) - 1) as f64 * dy).round() as i32,
     )
 }
 
 /// The stop under the pointer, if any.
-pub fn rail_hit(rail: &Rail, x: f64, y: f64) -> Option<String> {
+pub fn rail_hit(rail: &Rail, scale: f64, x: f64, y: f64) -> Option<String> {
     rail.hits
         .borrow()
         .iter()
-        .find(|(sx, sy, _)| (sx - x).abs() < 80.0 && y > sy - 18.0 && y < sy + 48.0)
+        .find(|(sx, sy, _)| {
+            (sx - x).abs() < 84.0 * scale && y > sy - 20.0 * scale && y < sy + 52.0 * scale
+        })
         .map(|(_, _, uuid)| uuid.clone())
 }
 
 pub fn rail(f: &Frame, r: &Rail) {
     let line = &r.line;
+    let scale = f.scale;
+    let k = scale.sqrt();
+    let dx = RAIL_DX * scale;
+    let dy = RAIL_DY * scale;
+    let x0 = RAIL_X0 * scale;
+    let y0 = RAIL_Y0 * scale;
     let color = f.pal.project(&line.project);
     let at = |i: usize| {
         let s = &line.stops[i];
-        (
-            RAIL_X0 + s.col as f64 * RAIL_DX,
-            RAIL_Y0 + s.track as f64 * RAIL_DY,
-        )
+        (x0 + s.col as f64 * dx, y0 + s.track as f64 * dy)
     };
-    let hot = f.hover.and_then(|(x, y)| rail_hit(r, x, y));
+    let hot = f.hover.and_then(|(x, y)| rail_hit(r, scale, x, y));
     f.cr.set_line_cap(cairo::LineCap::Round);
     // Track first, travelled track over it.
     for pass in 0..2 {
@@ -997,7 +1059,7 @@ pub fn rail(f: &Frame, r: &Rail) {
                 f.cr.line_to(x1 + (x2 - x1) * reach, y2);
             } else {
                 // Leave along the track, swing over, arrive along the track.
-                let bend = (x2 - x1).min(RAIL_DX) * 0.5;
+                let bend = (x2 - x1).min(dx) * 0.5;
                 f.cr.line_to(x2 - bend * 2.0 + bend * 0.4, y1);
                 f.cr.curve_to(
                     x2 - bend * 0.7,
@@ -1009,7 +1071,7 @@ pub fn rail(f: &Frame, r: &Rail) {
                 );
                 f.cr.line_to(x2, y2);
             }
-            f.cr.set_line_width(7.0);
+            f.cr.set_line_width(7.5 * k);
             f.ink(
                 if travelled {
                     color
@@ -1022,6 +1084,7 @@ pub fn rail(f: &Frame, r: &Rail) {
         }
     }
     let mut hits = Vec::with_capacity(line.stops.len());
+    let mut tip: Option<(f64, f64, String, String, Rgba)> = None;
     for (i, s) in line.stops.iter().enumerate() {
         let (x, y) = at(i);
         hits.push((x, y, s.uuid.clone()));
@@ -1041,21 +1104,21 @@ pub fn rail(f: &Frame, r: &Rail) {
                 1.0
             };
             f.ink(mark, 0.10 + 0.14 * pulse);
-            f.cr.arc(x, y, 15.0 + 3.0 * pulse, 0.0, TAU);
+            f.cr.arc(x, y, 16.0 * k + 3.0 * pulse, 0.0, TAU);
             f.fill();
         }
         let shape = |size: f64| {
             if s.yours {
-                f.round_rect(x - size, y - size, size * 2.0, size * 2.0, 3.5);
+                f.round_rect(x - size, y - size, size * 2.0, size * 2.0, 3.5 * k);
             } else {
                 f.cr.new_sub_path();
                 f.cr.arc(x, y, size, 0.0, TAU);
             }
         };
-        shape(10.0);
+        shape(10.5 * k);
         f.ink(f.pal.panel, 1.0);
         f.fill();
-        shape(8.0);
+        shape(8.5 * k);
         let solid = matches!(s.state, StopState::Done | StopState::Doing)
             || (s.yours && s.state == StopState::Next);
         if solid {
@@ -1065,7 +1128,7 @@ pub fn rail(f: &Frame, r: &Rail) {
             f.ink(f.pal.well, 1.0);
             let _ = f.cr.fill_preserve();
             f.ink(mark, 1.0);
-            f.cr.set_line_width(2.6);
+            f.cr.set_line_width(2.6 * k);
             if s.state == StopState::Parked {
                 f.cr.set_dash(&[3.0, 3.0], 0.0);
             }
@@ -1075,13 +1138,13 @@ pub fn rail(f: &Frame, r: &Rail) {
         if s.state == StopState::Done {
             // A tick.
             f.ink(f.pal.panel, 1.0);
-            f.cr.set_line_width(2.2);
-            f.cr.move_to(x - 3.6, y + 0.2);
-            f.cr.line_to(x - 1.0, y + 2.8);
-            f.cr.line_to(x + 3.8, y - 2.8);
+            f.cr.set_line_width(2.2 * k);
+            f.cr.move_to(x - 3.6 * k, y + 0.2 * k);
+            f.cr.line_to(x - 1.0 * k, y + 2.8 * k);
+            f.cr.line_to(x + 3.8 * k, y - 2.8 * k);
             f.stroke();
         }
-        f.font(11.0, live || is_hot);
+        f.font(11.5 * scale, live || is_hot);
         f.ink(
             match s.state {
                 StopState::Done => f.pal.dim,
@@ -1090,9 +1153,29 @@ pub fn rail(f: &Frame, r: &Rail) {
             },
             1.0,
         );
-        for (k, text) in wrap(&s.title, 22, 2).iter().enumerate() {
-            f.text(text, x, y + 28.0 + k as f64 * 14.0, Align::Center);
+        for (idx, text) in wrap(&s.title, 22, 2).iter().enumerate() {
+            f.text(
+                text,
+                x,
+                y + 29.0 * scale + idx as f64 * 15.0 * scale,
+                Align::Center,
+            );
         }
+        if is_hot {
+            let state_label = match (s.state, s.yours) {
+                (StopState::Done, _) => "finished",
+                (StopState::Doing, _) => "started",
+                (StopState::Next, true) => "needs you",
+                (StopState::Next, false) => "next up",
+                (StopState::Waiting, true) => "needs you (waiting)",
+                (StopState::Waiting, false) => "waiting",
+                (StopState::Parked, _) => "parked",
+            };
+            tip = Some((x, y, s.title.clone(), state_label.to_string(), mark));
+        }
+    }
+    if let Some((tx, ty, title, state_label, color)) = tip {
+        f.tooltip(tx, ty, &[(title, f.pal.bright), (state_label, color)]);
     }
     *r.hits.borrow_mut() = hits;
 }

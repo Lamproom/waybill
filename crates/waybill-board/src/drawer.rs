@@ -318,8 +318,7 @@ impl Drawer {
             }
             if !options.is_empty() {
                 let shown: Vec<&String> = options.iter().take(3).collect();
-                let fits_row =
-                    shown.len() <= 2 && shown.iter().all(|o| o.chars().count() <= 22);
+                let fits_row = shown.len() <= 2 && shown.iter().all(|o| o.chars().count() <= 22);
                 let strip = if fits_row { hbox(6) } else { vbox(5) };
                 strip.add_css_class("options");
                 for option in shown {

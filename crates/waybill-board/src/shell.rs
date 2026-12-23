@@ -600,7 +600,9 @@ impl Shell {
                 self.detail.apply_scale();
                 self.board.apply_scale();
                 self.desk.apply_scale();
+                self.lines.apply_scale();
                 self.log.apply_scale();
+                self.pulse.apply_scale();
                 self.refresh();
             }
             Msg::Do(action) => self.act(action, None),

@@ -180,7 +180,10 @@ impl DeskView {
                     }
                 }
                 let total_chars: usize = "Keep the picks".len()
-                    + overturns.iter().map(|(l, _, _)| l.chars().count()).sum::<usize>();
+                    + overturns
+                        .iter()
+                        .map(|(l, _, _)| l.chars().count())
+                        .sum::<usize>();
                 let stack_opts = 1 + overturns.len() > 2 || total_chars > 64;
                 let strip = if stack_opts { vbox(5) } else { ui::hbox(6) };
                 let keep = gtk::Button::with_label("Keep the picks");
@@ -208,7 +211,8 @@ impl DeskView {
                     b.set_tooltip_text(Some(&tip));
                     let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
                     b.connect_clicked(move |_| {
-                        let _ = tx.send_blocking(Msg::Do(Action::Overturn(uuid.clone(), o.clone())));
+                        let _ =
+                            tx.send_blocking(Msg::Do(Action::Overturn(uuid.clone(), o.clone())));
                     });
                     strip.append(&b);
                 }

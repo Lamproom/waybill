@@ -28,7 +28,7 @@ fn stat(title: &str) -> Stat {
     let value = label("0", &["stat", "num"]);
     let spark = Canvas::new(
         0,
-        34,
+        ui::scaled(36.0),
         (vec![], theme::current().accent),
         |f, d: &(Vec<f32>, Rgba)| charts::spark(f, &d.0, d.1),
     );
@@ -64,6 +64,7 @@ pub struct PulseView {
     punch: Canvas<Vec<Vec<u32>>>,
     cycle: Canvas<Vec<Bucket>>,
     ring: Canvas<Ring>,
+    ring_tile: gtk::Box,
     ring_legend: gtk::Box,
     projects: gtk::Box,
     sparks: RefCell<Vec<charts::Spark>>,
@@ -88,10 +89,12 @@ impl PulseView {
         }
         page.append(&row);
 
-        let flow = Canvas::new(0, 280, Vec::new(), |f, d: &Vec<DayStat>| charts::flow(f, d));
+        let flow = Canvas::new(0, ui::scaled(280.0), Vec::new(), |f, d: &Vec<DayStat>| {
+            charts::flow(f, d)
+        });
         let ring = Canvas::new(
             0,
-            190,
+            ui::scaled(195.0),
             Ring {
                 parts: vec![],
                 big: String::new(),
@@ -111,15 +114,14 @@ impl PulseView {
         );
         let ring_tile = tile("This week", "", &ring_box);
         ring_tile.set_hexpand(false);
-        ring_tile.set_size_request(320, -1);
         row.append(&flow_tile);
         row.append(&ring_tile);
         page.append(&row);
 
-        let open = Canvas::new(0, 240, Vec::new(), |f, d: &Vec<DayStat>| {
+        let open = Canvas::new(0, ui::scaled(240.0), Vec::new(), |f, d: &Vec<DayStat>| {
             charts::open_work(f, d)
         });
-        let punch = Canvas::new(0, 240, Vec::new(), |f, d: &Vec<Vec<u32>>| {
+        let punch = Canvas::new(0, ui::scaled(240.0), Vec::new(), |f, d: &Vec<Vec<u32>>| {
             charts::punch(f, d)
         });
         let row = hbox(12);
@@ -133,7 +135,9 @@ impl PulseView {
         page.append(&row);
 
         let projects = vbox(4);
-        let cycle = Canvas::new(0, 230, Vec::new(), |f, d: &Vec<Bucket>| charts::cycle(f, d));
+        let cycle = Canvas::new(0, ui::scaled(230.0), Vec::new(), |f, d: &Vec<Bucket>| {
+            charts::cycle(f, d)
+        });
         let row = hbox(12);
         row.set_homogeneous(true);
         row.append(&tile(
@@ -149,7 +153,7 @@ impl PulseView {
         page.append(&row);
 
         root.append(&ui::scrolled_wide(&page));
-        PulseView {
+        let view = PulseView {
             root,
             stats,
             flow,
@@ -157,9 +161,24 @@ impl PulseView {
             punch,
             cycle,
             ring,
+            ring_tile,
             ring_legend,
             projects,
             sparks: RefCell::new(vec![]),
+        };
+        view.apply_scale();
+        view
+    }
+
+    pub fn apply_scale(&self) {
+        self.flow.area.set_content_height(ui::scaled(280.0));
+        self.open.area.set_content_height(ui::scaled(240.0));
+        self.punch.area.set_content_height(ui::scaled(240.0));
+        self.cycle.area.set_content_height(ui::scaled(230.0));
+        self.ring.area.set_content_height(ui::scaled(195.0));
+        self.ring_tile.set_size_request(ui::scaled(320.0), -1);
+        for s in &self.stats {
+            s.spark.area.set_content_height(ui::scaled(36.0));
         }
     }
 
@@ -284,11 +303,11 @@ impl PulseView {
             let line = hbox(10);
             line.add_css_class("project-row");
             let name = ui::project(&project.name);
-            name.set_size_request(150, -1);
+            name.set_size_request(ui::scaled(150.0), -1);
             line.append(&name);
             let spark = Canvas::new(
-                96,
-                20,
+                ui::scaled(96.0),
+                ui::scaled(22.0),
                 (project.spark.iter().map(|v| *v as f32).collect(), color),
                 |f, d: &(Vec<f32>, Rgba)| charts::spark(f, &d.0, d.1),
             );
@@ -296,7 +315,7 @@ impl PulseView {
             line.append(&spark.area);
             let bar = Canvas::new(
                 0,
-                8,
+                ui::scaled(8.0),
                 vec![
                     (project.done_week as f64, color),
                     (most - project.done_week as f64, pal.fg.with_alpha(0.0)),
@@ -309,7 +328,7 @@ impl PulseView {
                 &format!("{} this week", project.done_week),
                 &["num", "small"],
             );
-            done.set_size_request(96, -1);
+            done.set_size_request(ui::scaled(102.0), -1);
             done.set_xalign(1.0);
             line.append(&done);
             let mut open = format!("{} open", project.open);
@@ -332,7 +351,7 @@ impl PulseView {
                 },
                 &["num", "small", if rate >= 25 { "caution" } else { "dim" }],
             );
-            drop_rate.set_size_request(86, -1);
+            drop_rate.set_size_request(ui::scaled(92.0), -1);
             drop_rate.set_xalign(1.0);
             drop_rate.set_tooltip_text(Some(&format!(
                 "{} finished and {} dropped over six weeks",
@@ -340,7 +359,7 @@ impl PulseView {
             )));
             line.append(&drop_rate);
             let open = label(&open, &["num", "small", "dim"]);
-            open.set_size_request(128, -1);
+            open.set_size_request(ui::scaled(136.0), -1);
             open.set_xalign(1.0);
             line.append(&open);
             self.projects.append(&line);
