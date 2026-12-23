@@ -733,7 +733,7 @@ pub fn ring(f: &Frame, r: &Ring) {
     f.text(&r.big, cx, cy + radius * 0.10, Align::Center);
     let mut sub_fs = 11.0 * s;
     f.font(sub_fs, false);
-    let inner = (radius - thick) * 1.84;
+    let inner = (radius - thick) * 1.58;
     let w = f.width(&r.small);
     if w > inner && w > 0.0 {
         sub_fs *= inner / w;

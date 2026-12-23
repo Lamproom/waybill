@@ -205,12 +205,13 @@ impl Shell {
         spark.set_slots(SPARK_DAYS);
         let area = spark.widget();
         area.set_hexpand(false);
-        area.set_content_width(ui::scaled(90.0));
+        area.set_content_width(ui::scaled(72.0));
         area.set_valign(gtk::Align::Center);
         area.set_tooltip_text(Some("Finished per day, two weeks"));
         right.append(area);
         let today = label("", &["dim", "num"]);
         today.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        today.set_tooltip_text(Some("Finished today"));
         right.append(&today);
         let new = gtk::Button::builder().child(&keyed("New", "n")).build();
         new.add_css_class("act");
@@ -595,7 +596,7 @@ impl Shell {
             Msg::Close => self.close(),
             Msg::Restyle => {
                 crate::app::restyle();
-                self.spark.widget().set_content_width(ui::scaled(90.0));
+                self.spark.widget().set_content_width(ui::scaled(72.0));
                 self.spark.widget().set_content_height(ui::scaled(24.0));
                 self.detail.apply_scale();
                 self.board.apply_scale();
@@ -685,7 +686,7 @@ impl Shell {
             n => format!(" · {n} dropped"),
         };
         self.today.set_label(&format!(
-            "{} finished today{dropped} · {}",
+            "{} done{dropped} · {}",
             lanes.done,
             ui::hm(&s, s.now)
         ));

@@ -258,6 +258,7 @@ impl BoardView {
                 .append(&label(&rest, &["dim", "overview-sub"]));
         }
         let mut bars = Vec::new();
+        let mid_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
         let first = r.rows.iter().position(|g| g.verdict == Verdict::Send);
         for v in Verdict::ALL {
             let rows: Vec<(usize, &ProjectGlance)> = r
@@ -278,7 +279,7 @@ impl BoardView {
             head.append(&label(&rows.len().to_string(), &["section", "dim"]));
             self.projects.append(&head);
             for (i, g) in rows {
-                let (row, bar) = row(s, &r, g, first == Some(i), &self.root, &self.tx);
+                let (row, bar) = row(s, &r, g, first == Some(i), &self.root, &self.tx, &mid_group);
                 self.projects.append(&row);
                 bars.push(bar);
             }
@@ -290,7 +291,7 @@ impl BoardView {
             head.append(&label(&r.waiting.len().to_string(), &["section", "dim"]));
             self.projects.append(&head);
             for g in &r.waiting {
-                let (row, bar) = row(s, &r, g, false, &self.root, &self.tx);
+                let (row, bar) = row(s, &r, g, false, &self.root, &self.tx, &mid_group);
                 row.add_css_class("quiet");
                 self.projects.append(&row);
                 bars.push(bar);
@@ -427,6 +428,7 @@ fn row(
     first: bool,
     root: &gtk::Box,
     tx: &Tx,
+    mid_group: &gtk::SizeGroup,
 ) -> (gtk::Box, Split) {
     let line = hbox(18);
     line.add_css_class("glance-row");
@@ -440,17 +442,19 @@ fn row(
 
     let mid = vbox(5);
     mid.set_valign(gtk::Align::Center);
+    mid_group.add_widget(&mid);
     let bar = Canvas::new(
         ui::scaled(BAR_WIDTH as f64),
         ui::scaled(8.0),
         lane_parts(r, g),
         |f, parts: &Vec<(f64, Rgba)>| charts::split(f, parts),
     );
+    bar.area.set_halign(gtk::Align::Start);
     mid.append(&bar.area);
     let counts = label(&plan::counts(g), &["small", "num"]);
     counts.set_ellipsize(gtk::pango::EllipsizeMode::End);
     counts.set_width_chars(38);
-    counts.set_max_width_chars(44);
+    counts.set_max_width_chars(58);
     counts.set_tooltip_text(Some(&plan::counts(g)));
     mid.append(&counts);
     line.append(&mid);

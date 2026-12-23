@@ -300,13 +300,13 @@ impl PulseView {
             .max(1) as f64;
         for project in p.projects.iter().take(9) {
             let color = pal.project(&project.name);
-            let line = hbox(10);
+            let line = hbox(8);
             line.add_css_class("project-row");
             let name = ui::project(&project.name);
-            name.set_size_request(ui::scaled(150.0), -1);
+            name.set_size_request(ui::scaled(118.0), -1);
             line.append(&name);
             let spark = Canvas::new(
-                ui::scaled(96.0),
+                ui::scaled(68.0),
                 ui::scaled(22.0),
                 (project.spark.iter().map(|v| *v as f32).collect(), color),
                 |f, d: &(Vec<f32>, Rgba)| charts::spark(f, &d.0, d.1),
@@ -328,7 +328,7 @@ impl PulseView {
                 &format!("{} this week", project.done_week),
                 &["num", "small"],
             );
-            done.set_size_request(ui::scaled(102.0), -1);
+            done.set_size_request(ui::scaled(88.0), -1);
             done.set_xalign(1.0);
             line.append(&done);
             let mut open = format!("{} open", project.open);
@@ -351,7 +351,7 @@ impl PulseView {
                 },
                 &["num", "small", if rate >= 25 { "caution" } else { "dim" }],
             );
-            drop_rate.set_size_request(ui::scaled(92.0), -1);
+            drop_rate.set_size_request(ui::scaled(76.0), -1);
             drop_rate.set_xalign(1.0);
             drop_rate.set_tooltip_text(Some(&format!(
                 "{} finished and {} dropped over six weeks",
@@ -359,7 +359,7 @@ impl PulseView {
             )));
             line.append(&drop_rate);
             let open = label(&open, &["num", "small", "dim"]);
-            open.set_size_request(ui::scaled(136.0), -1);
+            open.set_size_request(ui::scaled(102.0), -1);
             open.set_xalign(1.0);
             line.append(&open);
             self.projects.append(&line);
