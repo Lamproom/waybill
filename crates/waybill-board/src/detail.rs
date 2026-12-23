@@ -44,11 +44,10 @@ impl Detail {
     pub fn new(tx: Tx, world: Rc<World>) -> Rc<Detail> {
         let root = vbox(0);
         root.add_css_class("detail");
-        root.set_size_request(480, -1);
         root.set_focusable(true);
         let body = vbox(14);
         root.append(&ui::scrolled(&body));
-        Rc::new(Detail {
+        let d = Rc::new(Detail {
             root,
             body,
             tx,
@@ -57,7 +56,14 @@ impl Detail {
             form: RefCell::new(None),
             forms: Cell::new(0),
             choosing: Cell::new(false),
-        })
+        });
+        d.apply_scale();
+        d
+    }
+
+    pub fn apply_scale(&self) {
+        self.root
+            .set_size_request(ui::scaled(480.0).clamp(480, 620), -1);
     }
 
     pub fn busy(&self) -> bool {
@@ -406,39 +412,49 @@ impl Detail {
                 match &row {
                     Some((group, r)) if *group == offer.group => r.append(&b),
                     _ => {
-                        if offer.group == "headsup" {
-                            self.body.append(&label("Went ahead", &["section"]));
-                            for h in &c.heads_ups {
-                                let why = h
-                                    .why
-                                    .as_deref()
-                                    .map(|w| format!(" Why: {w}"))
-                                    .unwrap_or_default();
-                                self.body.append(&ui::wrapped(
-                                    &format!("{}: went with {}.{why}", h.question, h.pick),
-                                    &["small", "why"],
-                                    4,
-                                ));
-                            }
-                        } else if decide {
-                            self.body.append(&label("Decide", &["section"]));
-                            // Why the asking agent picked what it did, or
-                            // why it left the choice open.
-                            let why = match (&choices.why, &choices.open) {
-                                (Some(w), _) if c.pick.is_some() => {
-                                    Some(format!("Why the pick: {w}"))
+                        if decide {
+                            let callout = vbox(6);
+                            callout.add_css_class("callout");
+                            if offer.group == "headsup" {
+                                callout.append(&label("Went ahead", &["section", "violet"]));
+                                for h in &c.heads_ups {
+                                    let why = h
+                                        .why
+                                        .as_deref()
+                                        .map(|w| format!(" Why: {w}"))
+                                        .unwrap_or_default();
+                                    callout.append(&ui::wrapped(
+                                        &format!("{}: went with {}.{why}", h.question, h.pick),
+                                        &["small", "why"],
+                                        4,
+                                    ));
                                 }
-                                (_, Some(o)) => Some(format!("Left to you: {o}")),
-                                _ => None,
-                            };
-                            if let Some(w) = why {
-                                self.body.append(&ui::wrapped(&w, &["small", "why"], 4));
+                            } else {
+                                callout.append(&label("Decide", &["section", "violet"]));
+                                // Why the asking agent picked what it did, or
+                                // why it left the choice open.
+                                let why = match (&choices.why, &choices.open) {
+                                    (Some(w), _) if c.pick.is_some() => {
+                                        Some(format!("Why the pick: {w}"))
+                                    }
+                                    (_, Some(o)) => Some(format!("Left to you: {o}")),
+                                    _ => None,
+                                };
+                                if let Some(w) = why {
+                                    callout.append(&ui::wrapped(&w, &["small", "why"], 4));
+                                }
                             }
+                            let r = vbox(5);
+                            r.append(&b);
+                            callout.append(&r);
+                            self.body.append(&callout);
+                            row = Some((offer.group, r));
+                        } else {
+                            let r = hbox(6);
+                            r.append(&b);
+                            self.body.append(&r);
+                            row = Some((offer.group, r));
                         }
-                        let r = if decide { vbox(5) } else { hbox(6) };
-                        r.append(&b);
-                        self.body.append(&r);
-                        row = Some((offer.group, r));
                     }
                 }
             }
@@ -516,7 +532,10 @@ impl Detail {
         if let Some(r) = &c.reference {
             fact("marker", chip(r, "sha").upcast());
         }
-        self.body.append(&facts);
+        let facts_card = vbox(0);
+        facts_card.add_css_class("facts-card");
+        facts_card.append(&facts);
+        self.body.append(&facts_card);
 
         self.related(s, "Frees when it closes", &c.frees);
         self.related(s, "Waits on", &c.waits_on);
@@ -846,6 +865,7 @@ impl Detail {
             t.set_ellipsize(gtk::pango::EllipsizeMode::End);
             t.set_hexpand(true);
             line.append(&t);
+            line.append(&label("→", &["dim"]));
             let b = ui::row_button(&line, &["row", "slim"]);
             let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
             b.connect_clicked(move |_| {

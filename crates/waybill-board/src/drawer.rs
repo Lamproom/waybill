@@ -9,7 +9,7 @@ use crate::views::Tx;
 use bar_anchor::Anchor;
 use bar_anchor::drawer::{self as shelf, Close, Opening, ToggleAction};
 use bar_anchor::keys::{self, Nav, NavKeys};
-use bar_anchor::widgets::{Header, Notice, Spark, Status, Tone};
+use bar_anchor::widgets::{Footer, Header, Spark, Status, Tone};
 use gtk::glib;
 use gtk::prelude::*;
 use std::cell::RefCell;
@@ -33,11 +33,11 @@ pub struct Drawer {
     shelf: Rc<shelf::Drawer>,
     header: Header,
     headline: gtk::Label,
+    scroll: gtk::ScrolledWindow,
     list: gtk::Box,
     spark: Spark,
     today: gtk::Label,
-    /// What the last action said, for a few seconds.
-    said: Notice,
+    footer: Footer,
     snap: RefCell<Rc<Snapshot>>,
     world: Rc<World>,
     tx: Tx,
@@ -72,7 +72,10 @@ impl Drawer {
         // The lamp, the name over the roster's tally, and the way to the
         // board.
         let header = Header::new("WAYBILL");
-        let board = gtk::Button::with_label("Open the board");
+        let open_btn = hbox(6);
+        open_btn.append(&label("Open board", &[]));
+        open_btn.append(&label("b", &["key"]));
+        let board = gtk::Button::builder().child(&open_btn).build();
         board.add_css_class("act");
         board.set_valign(gtk::Align::Center);
         header.root.append(&board);
@@ -80,31 +83,33 @@ impl Drawer {
 
         let headline = ui::wrapped("", &["headline"], 3);
         panel.append(&headline);
-        let list = vbox(5);
+        let list = vbox(6);
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
-            .max_content_height(520)
+            .max_content_height(ui::scaled(520.0))
             .child(&list)
             .build();
         panel.append(&scroll);
 
         let tile = hbox(12);
         tile.add_css_class("tile");
+        tile.add_css_class("drawer-spark");
         // Finished per day, two weeks.
-        let spark = Spark::new(30);
+        let spark = Spark::new(ui::scaled(32.0));
         spark.set_status(Status::Go);
         spark.set_slots(SPARK_DAYS);
         let area = spark.widget();
         area.set_hexpand(false);
-        area.set_content_width(150);
+        area.set_content_width(ui::scaled(150.0));
         area.set_valign(gtk::Align::Center);
         let today = ui::wrapped("", &["small"], 2);
         tile.append(area);
         tile.append(&today);
         panel.append(&tile);
-        let said = Notice::new();
-        panel.append(said.widget());
+        let footer = Footer::new();
+        footer.set_hints(&[("b", "open board"), ("Esc", "close")]);
+        panel.append(footer.widget());
 
         // A screenshot is a plain window the panel is centered in, as tall
         // as the window lets it be, and leaves the other apps' drawers alone.
@@ -121,10 +126,11 @@ impl Drawer {
             shelf,
             header,
             headline,
+            scroll,
             list,
             spark,
             today,
-            said,
+            footer,
             snap: RefCell::new(Rc::new(Snapshot::default())),
             world: Rc::new(world),
             tx,
@@ -137,7 +143,7 @@ impl Drawer {
             }
             // What the last action said belongs to that opening.
             if let Some(d) = w.upgrade() {
-                d.said.end_flash();
+                d.footer.end_toast();
             }
         });
         // While it is open, the list is read again each minute so "held
@@ -153,14 +159,19 @@ impl Drawer {
                 d.shelf.close(Close::Asked);
             }
         });
-        // The shared keys: Esc closes. The drawer has no tabs, no filter
-        // and no letters of its own.
+        // The shared keys: Esc closes; `b` opens the full board.
         let w = Rc::downgrade(&d);
         keys::attach(d.shelf.window(), move |press| {
-            if press.nav(NavKeys::default()) == Some(Nav::Close)
-                && let Some(d) = w.upgrade()
-            {
+            let Some(d) = w.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            if press.nav(NavKeys::default()) == Some(Nav::Close) {
                 d.shelf.close(Close::Escape);
+                return glib::Propagation::Stop;
+            }
+            if !press.in_entry && press.fresh && press.key.to_unicode() == Some('b') {
+                open_board(None);
+                d.shelf.close(Close::Asked);
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
@@ -208,13 +219,16 @@ impl Drawer {
             Msg::Do(action) | Msg::Submit(action, _) => self.act(action),
             Msg::Did(result, _) => {
                 match result {
-                    Ok(said) => self.said.flash(&said, Tone::Info, Tone::Info.lasts()),
-                    Err(e) => self.said.flash(&e, Tone::Error, Tone::Error.lasts()),
+                    Ok(said) => self.footer.toast(&said, Tone::Info, Tone::Info.lasts()),
+                    Err(e) => self.footer.toast(&e, Tone::Error, Tone::Error.lasts()),
                 }
                 let _ = self.wake.send(());
             }
             Msg::Restyle => {
                 crate::app::restyle();
+                self.scroll.set_max_content_height(ui::scaled(520.0));
+                self.spark.widget().set_content_width(ui::scaled(150.0));
+                self.spark.widget().set_content_height(ui::scaled(32.0));
                 self.render();
             }
             Msg::Close => {
@@ -230,7 +244,7 @@ impl Drawer {
     fn act(&self, action: Action) {
         let Some(desk) = self.world.desk.clone() else {
             let why = "This list is read-only here; nothing was written.";
-            self.said.flash(why, Tone::Error, Tone::Error.lasts());
+            self.footer.toast(why, Tone::Error, Tone::Error.lasts());
             return;
         };
         let tx = self.tx.clone();
@@ -277,16 +291,38 @@ impl Drawer {
         let drawer = plan::drawer(&s);
         // Alarms first: something broke, and it is not on the user's lane.
         for c in &drawer.alarms {
-            self.list.append(&self.row(c));
+            self.list.append(&self.row(&s, c));
         }
         // Then decisions: they are the ones a click here can settle.
         for c in &drawer.decisions {
-            self.list.append(&self.row(c));
-            let options = self.world.options(c);
+            self.list.append(&self.row(&s, c));
+            let choices = self
+                .world
+                .note(c)
+                .as_deref()
+                .map(waybill_core::note::choices)
+                .unwrap_or_default();
+            let mut options = choices.options;
+            if let Some(i) = options.iter().position(|o| Some(o) == c.pick.as_ref()) {
+                let pick = options.remove(i);
+                options.insert(0, pick);
+            }
+            let why = match (&choices.why, &choices.open) {
+                (Some(w), _) if c.pick.is_some() => Some(format!("Why the pick: {w}")),
+                (_, Some(o)) => Some(format!("Left to you: {o}")),
+                _ => None,
+            };
+            if let Some(w) = why {
+                self.list
+                    .append(&ui::wrapped(&w, &["small", "why", "drawer-why"], 2));
+            }
             if !options.is_empty() {
-                let strip = hbox(6);
+                let shown: Vec<&String> = options.iter().take(3).collect();
+                let fits_row =
+                    shown.len() <= 2 && shown.iter().all(|o| o.chars().count() <= 22);
+                let strip = if fits_row { hbox(6) } else { vbox(5) };
                 strip.add_css_class("options");
-                for option in options.iter().take(3) {
+                for option in shown {
                     let b = gtk::Button::with_label(option);
                     b.add_css_class("act");
                     b.add_css_class(if c.pick.as_ref() == Some(option) {
@@ -294,9 +330,17 @@ impl Drawer {
                     } else {
                         "choice"
                     });
+                    if !fits_row {
+                        b.set_halign(gtk::Align::Fill);
+                    }
                     if let Some(l) = b.child().and_downcast::<gtk::Label>() {
                         l.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                        l.set_max_width_chars(18);
+                        if fits_row {
+                            l.set_max_width_chars(24);
+                        } else {
+                            l.set_xalign(0.0);
+                            l.set_max_width_chars(46);
+                        }
                     }
                     b.set_tooltip_text(Some(option));
                     let (tx, uuid, choice) = (self.tx.clone(), c.uuid.clone(), option.clone());
@@ -310,7 +354,7 @@ impl Drawer {
             }
         }
         for c in &drawer.rest {
-            self.list.append(&self.row(c));
+            self.list.append(&self.row(&s, c));
         }
         if drawer.more > 0 {
             self.list.append(&label(
@@ -337,8 +381,13 @@ impl Drawer {
         ));
     }
 
-    fn row(&self, c: &Card) -> gtk::Button {
+    fn row(&self, s: &Snapshot, c: &Card) -> gtk::Button {
         let line = hbox(10);
+        let badge = vbox(0);
+        badge.add_css_class("d-mark");
+        badge.set_valign(gtk::Align::Center);
+        let sz = ui::scaled(32.0);
+        badge.set_size_request(sz, sz);
         let mark = if c.alarm {
             label("●", &["stop"])
         } else if !c.frees.is_empty() {
@@ -348,9 +397,11 @@ impl Drawer {
         } else {
             label("■", &["caution", "small"])
         };
-        mark.set_size_request(22, -1);
+        mark.set_vexpand(true);
+        mark.set_valign(gtk::Align::Center);
         mark.set_xalign(0.5);
-        line.append(&mark);
+        badge.append(&mark);
+        line.append(&badge);
         let mid = vbox(2);
         mid.set_hexpand(true);
         let title = label(&c.title, &["row-title"]);
@@ -361,10 +412,23 @@ impl Drawer {
         if let Some(p) = ui::priority(c.priority) {
             meta.append(&p);
         }
-        if !c.frees.is_empty() {
-            meta.append(&chip(&format!("frees {}", c.frees.len()), "caution"));
+        if c.decision {
+            meta.append(&chip("decision", "violet"));
         }
         mid.append(&meta);
+        if !c.frees.is_empty() {
+            let names: Vec<&str> = c
+                .frees
+                .iter()
+                .filter_map(|u| s.card(u))
+                .map(|f| f.title.as_str())
+                .collect();
+            if !names.is_empty() {
+                let then = label(&format!("then: {}", names.join(" · ")), &["dim", "small"]);
+                then.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                mid.append(&then);
+            }
+        }
         line.append(&mid);
         let b = ui::row_button(&line, &["row"]);
         b.set_tooltip_text(Some("Open it on the board"));

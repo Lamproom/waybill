@@ -200,12 +200,12 @@ impl Shell {
         let ends = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
         ends.add_widget(&brand);
         ends.add_widget(&right);
-        let spark = Spark::new(22);
+        let spark = Spark::new(ui::scaled(24.0));
         spark.set_status(Status::Go);
         spark.set_slots(SPARK_DAYS);
         let area = spark.widget();
         area.set_hexpand(false);
-        area.set_content_width(84);
+        area.set_content_width(ui::scaled(90.0));
         area.set_valign(gtk::Align::Center);
         area.set_tooltip_text(Some("Finished per day, two weeks"));
         right.append(area);
@@ -277,7 +277,7 @@ impl Shell {
         footer.append(&room);
         let line = gtk::Entry::new();
         line.add_css_class("prompt");
-        line.set_width_chars(34);
+        line.set_width_chars(38);
         line.set_placeholder_text(Some("/  find a card, or say what to do"));
         footer.append(&line);
         for (key, what) in [("Tab", "views"), ("Esc", "close")] {
@@ -503,6 +503,9 @@ impl Shell {
         let mut runs: Vec<Run> = Vec::new();
         let mut add = |shown: gtk::Box, run: Run| {
             let b = ui::row_button(&shown, &["row", "slim"]);
+            if runs.is_empty() {
+                b.add_css_class("selected");
+            }
             b.set_can_focus(false);
             let r = run.clone();
             b.connect_clicked(move |_| r());
@@ -592,6 +595,9 @@ impl Shell {
             Msg::Close => self.close(),
             Msg::Restyle => {
                 crate::app::restyle();
+                self.spark.widget().set_content_width(ui::scaled(90.0));
+                self.spark.widget().set_content_height(ui::scaled(24.0));
+                self.detail.apply_scale();
                 self.refresh();
             }
             Msg::Do(action) => self.act(action, None),
@@ -712,6 +718,10 @@ impl Shell {
             Tab::Log => self.log.set(&s),
             Tab::Pulse => self.pulse.set(&s),
         }
+        ui::mark_selected(
+            &self.stack,
+            self.opened.borrow().as_deref().filter(|u| !u.is_empty()),
+        );
         place.restore();
     }
 
@@ -762,6 +772,7 @@ impl Shell {
             // that was clicked keeps no hold on the keyboard.
             self.detail.root.grab_focus();
         }
+        ui::mark_selected(&self.stack, Some(uuid));
         self.reveal.set_reveal_child(true);
     }
 
@@ -820,6 +831,7 @@ impl Shell {
         self.opened.borrow_mut().take();
         self.detail.leave();
         self.reveal.set_reveal_child(false);
+        ui::mark_selected(&self.stack, None);
         self.page.grab_focus();
     }
 

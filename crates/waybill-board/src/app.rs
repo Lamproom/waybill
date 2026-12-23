@@ -72,6 +72,7 @@ pub fn install_look(window: &impl IsA<gtk::Window>) {
     PALETTE_CSS.with(|slot| *slot.borrow_mut() = Some(provider));
     bar_anchor::look::set_font(cfg.theme.font.as_deref());
     crate::theme::set_current(palette);
+    crate::theme::set_scale(bar_anchor::config::Config::load().scale.factor());
 }
 
 /// The config or active Lamproom theme changed: CSS tokens, font, and charts.
@@ -85,6 +86,7 @@ pub fn restyle() {
     });
     bar_anchor::look::set_font(cfg.theme.font.as_deref());
     crate::theme::set_current(palette);
+    crate::theme::set_scale(bar_anchor::config::Config::load().scale.factor());
 }
 
 /// Watches a folder of the database or the notes. Their files have no
@@ -390,6 +392,8 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
     let drawer = args.iter().any(|a| a == "--drawer");
     // One drawer open at a time across the apps: another app's drawer
     // opening closes this one. Not for a screenshot.
+    // Prime the active bar-anchor scale before widgets compute initial sizes.
+    crate::theme::set_scale(bar_anchor::config::Config::load().scale.factor());
     let drawers = (drawer && shot.is_none())
         .then(|| boot::join_drawers("waybill", &tx, || Msg::OtherDrawerOpened))
         .flatten();
@@ -443,7 +447,8 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
         let tx = tx.clone();
         let watched = [waybill_core::paths::config_file()]
             .into_iter()
-            .chain(bar_anchor::palette::theme_json_path());
+            .chain(bar_anchor::palette::theme_json_path())
+            .chain(bar_anchor::config::config_path());
         config_watch = boot::watch_files(watched, move || {
             let _ = tx.send_blocking(Msg::Restyle);
         });

@@ -18,6 +18,27 @@ pub fn markup(text: &str, classes: &[&str]) -> gtk::Label {
     l
 }
 
+/// Scales a base pixel length by the active bar-anchor scale factor.
+pub fn scaled(px: f64) -> i32 {
+    (px * theme::scale()).round() as i32
+}
+
+/// Marks every named row/card widget under `root` whose uuid suffix matches
+/// `uuid` with the `selected` CSS class, clearing it from all others.
+pub fn mark_selected(root: &impl IsA<gtk::Widget>, uuid: Option<&str>) {
+    let want = uuid.filter(|u| !u.is_empty());
+    each(root.as_ref(), &mut |w| {
+        let name = w.widget_name();
+        if let Some((_, id)) = name.as_str().split_once(':') {
+            if want == Some(id) {
+                w.add_css_class("selected");
+            } else {
+                w.remove_css_class("selected");
+            }
+        }
+    });
+}
+
 /// A label that wraps to at most `lines` lines, then ends in an ellipsis,
 /// and takes the width there is.
 pub fn wrapped(text: &str, classes: &[&str], lines: i32) -> gtk::Label {
