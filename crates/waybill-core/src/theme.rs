@@ -107,7 +107,11 @@ impl Palette {
             shared::ThemeId::Nord => (0x8f, 0xbc, 0xbb),
             shared::ThemeId::Gruvbox => (0x68, 0x9d, 0x6a),
             shared::ThemeId::Catppuccin => (0x94, 0xe2, 0xd5),
+            shared::ThemeId::TokyoNight => (0x73, 0xda, 0xca),
+            shared::ThemeId::RosePine => (0x9c, 0xcf, 0xd8),
+            shared::ThemeId::Kanagawa => (0x7a, 0xa8, 0x9f),
             shared::ThemeId::Paper => (0x2d, 0x6a, 0x6a),
+            shared::ThemeId::Latte => (0x17, 0x92, 0x99),
         };
         Palette {
             panel: solid(p.panel),

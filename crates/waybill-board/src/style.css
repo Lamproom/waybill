@@ -335,3 +335,28 @@ button.ghost.take { color: @ba_violet; border-color: alpha(@ba_violet, 0.6); }
 button.ghost.take:hover { background: alpha(@ba_violet, 0.14); color: @ba_bright; }
 button.ghost.send { color: @ba_go; border-color: alpha(@ba_go, 0.5); }
 button.ghost.send:hover { background: alpha(@ba_go, 0.12); color: @ba_go; }
+
+/* ---- bar-anchor v0.7.0 scale presets (drawer only) ---- */
+window.drawer.scale-comfort .panel { padding: 16px; }
+window.drawer.scale-comfort .panel .headline { font-size: 19.5px; }
+window.drawer.scale-comfort .panel .big { font-size: 22px; }
+window.drawer.scale-comfort .small { font-size: 13px; }
+window.drawer.scale-comfort .chip { font-size: 12.5px; }
+window.drawer.scale-comfort .project { font-size: 13.5px; }
+window.drawer.scale-comfort .section { font-size: 12.5px; }
+window.drawer.scale-comfort .key { font-size: 12px; }
+window.drawer.scale-comfort .card-title { font-size: 15.5px; }
+window.drawer.scale-comfort button.ghost { font-size: 13px; }
+window.drawer.scale-comfort button.act { font-size: 14.5px; padding: 5px 11px; }
+
+window.drawer.scale-large .panel { padding: 17.5px; }
+window.drawer.scale-large .panel .headline { font-size: 21px; }
+window.drawer.scale-large .panel .big { font-size: 24px; }
+window.drawer.scale-large .small { font-size: 14.5px; }
+window.drawer.scale-large .chip { font-size: 13.5px; }
+window.drawer.scale-large .project { font-size: 15px; }
+window.drawer.scale-large .section { font-size: 13.5px; }
+window.drawer.scale-large .key { font-size: 13px; }
+window.drawer.scale-large .card-title { font-size: 17px; }
+window.drawer.scale-large button.ghost { font-size: 14.5px; }
+window.drawer.scale-large button.act { font-size: 16px; padding: 6px 12px; }
