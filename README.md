@@ -32,6 +32,10 @@
   <img src="docs/assets/hero.svg" width="100%" alt="A dark desktop under a floating Gantry bar of frosted pills, whose Waybill dot is dim. In a terminal an agent runs waybill ask with two options for a launch discount, and the dot turns amber with a 1 beside it. A click opens the Waybill drawer out of it: three tasks wait on you, the decision first with its options as buttons, then a backup disk to swap and a foley recording, over a sparkline of the week's finished tasks. A click on the first option writes the ruling: the decision leaves the drawer, the drawer says Ruled, the lamp goes dim, and in the terminal the agent's waybill next starts that task with the ruling on it as a visit. A click outside closes the drawer.">
 </p>
 
+<!-- docs -->
+<p align="center"><a href="https://lamproom.github.io/waybill/"><b>Docs</b></a>: setup, every command and every config key, on one page.</p>
+<!-- /docs -->
+
 A waybill is the paper that rides with every freight car: what it carries,
 where it is bound and who handled it at each stop.
 [Switchyard](https://github.com/Lamproom/switchyard) dispatches your
