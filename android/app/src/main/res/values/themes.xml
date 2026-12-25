@@ -2,7 +2,7 @@
 <resources>
     <color name="panel">#1E2024</color>
     <color name="well">#17191C</color>
-    <color name="icon_background">#1E2024</color>
+    <color name="icon_background">#1B1D20</color>
 
     <style name="Theme.Waybill" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/panel</item>

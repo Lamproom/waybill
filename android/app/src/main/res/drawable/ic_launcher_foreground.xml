@@ -1,15 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A rail line with two agents' stops and, between them, the amber
-     square stop that needs you. -->
+<!-- The Lamproom Waybill mark (Lamproom/brand marks/waybill/mark.svg)
+     without its rounded tile, which the launcher's mask draws: a waybill
+     with a rail of stops, the amber square one needing you. Scaled from
+     the mark's 128 grid into the 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:strokeColor="#88C0D0" android:strokeWidth="5" android:strokeLineCap="round"
-        android:pathData="M30,54L78,54" />
-    <path android:fillColor="#88C0D0" android:strokeColor="#1E2024" android:strokeWidth="2.5"
-        android:pathData="M30,47a7,7 0,1 0,0.01 0z" />
-    <path android:fillColor="#1E2024" android:strokeColor="#88C0D0" android:strokeWidth="3"
-        android:pathData="M78,47.5a6.5,6.5 0,1 0,0.01 0z" />
-    <path android:fillColor="#EBCB8B" android:strokeColor="#1E2024" android:strokeWidth="2.5"
-        android:pathData="M45,45L63,45A2.5,2.5 0,0 1,65.5 47.5L65.5,60.5A2.5,2.5 0,0 1,63 63L45,63A2.5,2.5 0,0 1,42.5 60.5L42.5,47.5A2.5,2.5 0,0 1,45 45z" />
+    <group android:scaleX="0.64" android:scaleY="0.64"
+        android:translateX="13.04" android:translateY="13.68">
+        <path android:fillColor="#15171A" android:strokeColor="#4C566A" android:strokeWidth="3.5"
+            android:strokeLineJoin="round"
+            android:pathData="M30,22H80L98,40V104H30Z" />
+        <path android:strokeColor="#4C566A" android:strokeWidth="3" android:strokeLineJoin="round"
+            android:pathData="M80,22V40H98" />
+        <path android:strokeColor="#88C0D0" android:strokeWidth="3.5" android:strokeLineCap="round"
+            android:pathData="M47,36L47,90" />
+        <path android:fillColor="#A3BE8C"
+            android:pathData="M41,40a6,6 0,1 0,12 0a6,6 0,1 0,-12 0z" />
+        <path android:fillColor="#EBCB8B"
+            android:pathData="M43.5,57H50.5A2.5,2.5 0,0 1,53 59.5V66.5A2.5,2.5 0,0 1,50.5 69H43.5A2.5,2.5 0,0 1,41 66.5V59.5A2.5,2.5 0,0 1,43.5 57Z" />
+        <path android:fillColor="#88C0D0"
+            android:pathData="M41,86a6,6 0,1 0,12 0a6,6 0,1 0,-12 0z" />
+        <path android:strokeColor="#9EA6B2" android:strokeWidth="4" android:strokeLineCap="round"
+            android:pathData="M62,40L82,40" />
+        <path android:strokeColor="#EBCB8B" android:strokeWidth="4" android:strokeLineCap="round"
+            android:pathData="M62,63L86,63" />
+        <path android:strokeColor="#9EA6B2" android:strokeWidth="4" android:strokeLineCap="round"
+            android:pathData="M62,86L78,86" />
+    </group>
 </vector>
