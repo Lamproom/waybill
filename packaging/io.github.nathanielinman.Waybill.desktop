@@ -3,6 +3,6 @@ Type=Application
 Name=Waybill
 Comment=A board for Taskwarrior
 Exec=waybill-board
-Icon=view-kanban-symbolic
+Icon=lamproom-waybill
 Categories=Office;ProjectManagement;
 StartupWMClass=io.github.nathanielinman.Waybill

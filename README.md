@@ -197,6 +197,7 @@ install -Dm755 target/release/waybill target/release/waybill-board -t ~/.local/b
 mkdir -p ~/.local/share/applications
 sed "s|^Exec=|Exec=$HOME/.local/bin/|" packaging/io.github.nathanielinman.Waybill.desktop \
   > ~/.local/share/applications/io.github.nathanielinman.Waybill.desktop
+install -Dm644 docs/assets/mark.svg ~/.local/share/icons/hicolor/scalable/apps/lamproom-waybill.svg
 waybill doctor
 ```
 
