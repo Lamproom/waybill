@@ -948,7 +948,7 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "waybill"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "bar-anchor",
@@ -962,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "waybill-board"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -974,7 +974,7 @@ dependencies = [
 
 [[package]]
 name = "waybill-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "bar-anchor",
