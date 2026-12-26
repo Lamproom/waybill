@@ -8,7 +8,7 @@
 
 <p align="center">
   <b>A board for Taskwarrior on a desk where agents do the building.</b><br>
-  Five views of one task list, redrawn as your sessions write to it,<br>
+  Six views of one task list, redrawn as your sessions write to it,<br>
   a lamp in your bar that turns amber only when the work is waiting on you,<br>
   one command that holds the whole pick-up protocol for your agents,<br>
   and an Android app that carries the same board in your pocket.
@@ -22,8 +22,8 @@
 </p>
 
 <p align="center">
+  <img src="docs/assets/screens/android/now.png" width="24%" alt="Waybill on Android, Now: a room strip, one Hero next move to take the launch discount, Quick Clicks with Approve all, Send atlas, Playtest the lantern level with a fan-out rail and 2/5 checks, and running sessions.">
   <img src="docs/assets/screens/android/desk.png" width="24%" alt="Waybill on Android, the Desk: 12 tasks wait on you, 4 of them hold up 8 others, then the tasks that free the most and two decisions with their options as buttons.">
-  <img src="docs/assets/screens/android/decision.png" width="24%" alt="A decision open on the phone: Pick the launch discount, with its three options as buttons over its note.">
   <img src="docs/assets/screens/android/lines.png" width="24%" alt="Lines on the phone: each dependency chain drawn as a rail line running down the screen, square stops for you and round ones for agents.">
   <img src="docs/assets/screens/android/pulse.png" width="24%" alt="Pulse on the phone: tiles for finished today and this week, six weeks of finished and added tasks, and who the open work waits on.">
 </p>
@@ -81,7 +81,7 @@ can take, and work that needs **my hands**.
 - **Nothing to memorize.** Every button prints its key, a card drags to the
   lane you mean, and `/` takes plain words: "high", "wait until friday",
   "done shipped it".
-- **It goes where you go.** The Android app shows the same five views and
+- **It goes where you go.** The Android app shows the same six views and
   the drawer, and a decision an agent files reaches your phone as a
   notification whose buttons are its options. See
   [On your phone](#on-your-phone).
@@ -90,6 +90,12 @@ can take, and work that needs **my hands**.
   it.
 
 ## The views
+
+<p align="center">
+  <img src="docs/assets/screens/now.png" width="100%" alt="The Now view on a made-up list: a room status strip, a Hero card spotlighting the top 5-second pick, three effort cards (Quick Clicks with a 100% pick gauge, Send an Agent with freight cars for atlas, and Your Hands with a fan-out rail and 2/5 checklist bar for Playtest the lantern level), and a running sessions strip.">
+</p>
+
+<p align="center"><sub><b>Now (tab 0).</b> What should I do right now? One zero-thought Hero move on Enter, flanked by Quick Clicks, Send an Agent, and Your Hands cards so you can act by energy level without reading the whole list.</sub></p>
 
 <p align="center">
   <img src="docs/assets/screens/pulse.png" width="100%" alt="The Pulse view on a made-up list: four tiles with sparklines for finished today, finished this week, visits and open tasks, a six-week chart of tasks finished and added per day, a ring comparing the two this week, open work split by who it waits on, a heat map of visits by weekday and hour, projects with their sparklines, and how long tasks live.">
@@ -118,7 +124,7 @@ can open without touching your own.
 ## On your phone
 
 Waybill for Android is the board for when you are away from the desk. It
-shows the same five views with the same cards in the same order and the
+shows the same six views with the same cards in the same order and the
 same colors, because it decides nothing itself: `waybill serve` on the desk
 sends it what the board would draw, and it sends back the words the board's
 `/` line reads. A lane rule, a button or a `/` word added to the desk works
@@ -127,9 +133,9 @@ app.
 
 <table>
   <tr>
-    <td width="33%" valign="top"><img src="docs/assets/screens/android/desk.png" alt="The Desk on a phone: the headline, the projects with their verdicts and Send buttons, then the tasks that free the most with bars."><br><b>Desk</b> is home: which project an agent can take (Send copies the go line), what waits on you, and what each of those frees. A decision's options are one tap each.</td>
+    <td width="33%" valign="top"><img src="docs/assets/screens/android/now.png" alt="Now on a phone: a room strip, the top Hero pick with Take and Skip, Quick Clicks, Send atlas, Playtest the lantern level with a fan-out rail and checklist bar, and running sessions."><br><b>Now</b> is home: one Hero move, Quick Clicks with Approve all, Send an idle project, and your top unblocked hands task.</td>
+    <td width="33%" valign="top"><img src="docs/assets/screens/android/desk.png" alt="The Desk on a phone: the headline, the projects with their verdicts and Send buttons, then the tasks that free the most with bars."><br><b>Desk</b>: which project an agent can take (Send copies the go line), what waits on you, and what each of those frees. A decision's options are one tap each.</td>
     <td width="33%" valign="top"><img src="docs/assets/screens/android/board.png" alt="The Board on a phone: a strip of lanes with their counts and the Doing lane's cards, each naming who holds it."><br><b>Board</b>, one lane at a time. Swipe a card right to finish it, left to start or stop it.</td>
-    <td width="33%" valign="top"><img src="docs/assets/screens/android/card.png" alt="A card open as a sheet: Start, Done, Visit and Park, the priorities, what it frees, its note with a checklist and its visits."><br><b>A card</b> slides up with the buttons the board shows, from the same list in the core.</td>
   </tr>
   <tr>
     <td valign="top"><img src="docs/assets/screens/android/lines.png" alt="Lines on a phone, running top to bottom."><br><b>Lines</b> run down the screen, so a long line scrolls instead of shrinking.</td>
@@ -263,10 +269,13 @@ Open a card and the pane shows what you can do, each button with its key:
 | `k` | On a card whose agent went ahead on a fork: keep its picks |
 | `a` `b` `c` | On a decision: choose another option. `o` writes your own ruling |
 
-On the Board with no card open, `p` swaps between the projects and the
-lanes, and `g` copies the go line of the first project to send. `1` to `5`
-change the view, and `Tab` and `Shift+Tab` step through the views (from a
-field too, as in every drawer of the suite); `n`
+On **Now** (tab `0`) with no card open, `Enter` runs the spotlighted Hero move,
+`a` approves waiting picks and heads-ups, `g` copies the go line of the top
+idle project, and `s` starts the top unblocked hands task. On the Board with no
+card open, `p` swaps between the projects and the lanes, and `g` copies the go
+line of the first project to send. `0` opens Now, `1` to `5` change the other
+views, and `Tab` and `Shift+Tab` step through all six (from a field too, as in
+every drawer of the suite); `n`
 starts a new task and `/` goes to the line
 at the bottom. Type there to find a card, or with a card open say what to do:
 `high`, `mine`, `hand to agent`, `wait until friday`,

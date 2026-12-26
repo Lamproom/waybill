@@ -2,7 +2,7 @@
 
 Waybill is a board for a Taskwarrior list that agents write and a person
 steers. It reads the list through `task export`, sorts it by who each task is
-waiting on, and draws it five ways in a GTK4 window that rereads the list
+waiting on, and draws it six ways in a GTK4 window that rereads the list
 whenever the database changes.
 
 This document is the reference for how it works and why. The README is the
@@ -285,12 +285,13 @@ finished at 03:00 UTC belongs to the evening before in Chicago.
 ## The board
 
 A normal GTK4 application window (`io.github.nathanielinman.Waybill`), not a
-layer-shell drawer: five views need room. The header has the lamp, the lane
+layer-shell drawer: six views need room. The header has the lamp, the lane
 counts, the tabs and a two-week sparkline of finished tasks. The footer says
 what the current view is for and prints the keys.
 
 | View | Key | Question |
 |---|---|---|
+| Now | 0 | What should I do right now? |
 | Board | 1 | Where is everything right now? |
 | Desk | 2 | What is waiting on me, and what does it free? |
 | Lines | 3 | What has to happen in what order? |
@@ -302,10 +303,36 @@ which slides over the right edge of the view so the view under it never
 reflows, and marks the open card `.selected` in the view behind it. `Esc` closes it, after leaving any field in it (a note being
 edited, the new-task form), and with no card open closes the board. The
 keys follow the convention every drawer shares (bar-anchor's `keys`):
-`Tab`/`Shift+Tab` and `1` to `5` switch views, from a field too, `/` goes to
+`Tab`/`Shift+Tab`, `0` (for Now) and `1` to `5` switch views, from a field too, `/` goes to
 the line, and a card's letters never act with Ctrl, Alt or Super held or
 again on a key's repeat. It shows the card's state, what it frees and
 waits on (each a button to that card), the note and the visits.
+
+The window opens on **Now** (tab 0), built by `plan::now` from the snapshot
+with no extra database or metadata. A room strip counts running sessions, idle
+projects ready to send, 1-click picks and heads-ups, and unblocked bottlenecks
+beside a lane-mix bar. Below it sits one Hero move with `Enter` to run it and
+`Next →` to skip transiently, chosen by the first matching tier:
+
+1. **Alarm**: open task carrying the alarm tag (highest urgency).
+2. **Stale session**: started non-person task whose claim is stale.
+3. **Resume**: started task marked as started by the user.
+4. **Quick click**: first open decision with an agent pick, else first heads-up.
+5. **Send**: top idle `Send` project from the roster.
+6. **Hands bottleneck**: top unblocked `Yours` card that frees other work.
+7. **Open call**: first open decision with no pick.
+8. **Standalone hands**: remaining unblocked `Yours` cards.
+
+Hands suggestions always filter out blocked cards (`!c.blocked`), so Tab 0 never
+suggests work that still waits on another task. When nothing matches, Now shows
+an all-clear state with the live running sessions and a two-week sparkline.
+Under the Hero sit three effort cards: **Quick Clicks** (`a` approves all picks
+and heads-ups, with a pick-match gauge), **Send an Agent** (`g` copies the top
+go line, with ready tasks drawn as freight cars and runner-up project pills),
+and **Your Hands** (`s` starts the top unblocked hands task, with a mini fan-out
+rail and note checkbox progress), followed by a clickable strip of running
+sessions. When an alarm holds the Hero slot, crashed sessions stay visible in a
+dashed stop bar directly below it and the effort cards dim.
 
 The Board view has two faces, swapped with `p` or the switch at its top
 right. It opens on **Projects**: the roster in one centered column, headed
@@ -809,7 +836,7 @@ Three things moved into the core so every screen shares them:
 
 | Payload | Holds |
 |---|---|
-| `Screen` | The snapshot, the lamp, the headline, the columns, the Desk, the drawer, the views, every open decision's options, the palette, each project's color, each outcome's name, mark and color, and the roster: each project's verdict, counts, chip name, line and, for Send, its go line. The phone shows the roster at the top of the Desk. |
+| `Screen` | The snapshot, the lamp, the headline, the columns, the Desk, the drawer, the views, every open decision's options, the palette, each project's color, each outcome's name, mark and color, the roster (each project's verdict, counts, chip name, line and, for Send, its go line), and `now`: Tab 0's room counts, Hero queue, quick clicks, open calls, idle send moves with ready-car summaries, unblocked hands queue and running sessions. The phone opens on `Now`. |
 | `Glance` | Every alarm and open decision in full (a missing one means it is settled), the drawer's other cards, the lamp, the lane counts, the week's finished and dropped and two weeks of finished tasks: what the widget, the tile and notifications need. |
 | `Page` | One card's note, laid out by `note.rs` into blocks of spans, and the buttons it offers (Drop with its three reasons as `choices`). |
 
