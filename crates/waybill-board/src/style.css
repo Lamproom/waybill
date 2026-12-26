@@ -464,6 +464,167 @@ button.ghost.take:hover { background: alpha(@ba_violet, 0.14); color: @ba_bright
 button.ghost.send { color: @ba_go; border-color: alpha(@ba_go, 0.5); }
 button.ghost.send:hover { background: alpha(@ba_go, 0.12); color: @ba_go; }
 
+/* ---- Tab 0: Now (Signal Board) ---- */
+.now-page { padding: 10px 0 36px 0; }
+.bold-text { font-weight: bold; }
+.section-inline { font-size: 10.5px; font-weight: bold; letter-spacing: 1px; }
+.pip { font-size: 11px; }
+.pip.go { color: @ba_go; }
+.pip.accent { color: @ba_accent; }
+.pip.violet { color: @ba_violet; }
+.pip.caution { color: @ba_caution; }
+.pip.stop { color: @ba_stop; }
+.pip.burn { color: @ba_burn; }
+.burn { color: @ba_burn; }
+.stop { color: @ba_stop; }
+.go { color: @ba_go; }
+.violet { color: @ba_violet; }
+.caution { color: @ba_caution; }
+.bright { color: @ba_bright; }
+
+.room-strip {
+  background: @ba_well;
+  border: 1px solid @ba_border;
+  border-radius: 11px;
+  padding: 9px 14px;
+}
+
+.hero {
+  background: @ba_tile;
+  border: 1.5px solid @ba_border;
+  border-radius: 14px;
+  padding: 16px 18px;
+}
+.hero.violet {
+  background: mix(@ba_tile, @ba_violet, 0.11);
+  border-color: alpha(@ba_violet, 0.58);
+}
+.hero.go {
+  background: mix(@ba_tile, @ba_go, 0.10);
+  border-color: alpha(@ba_go, 0.55);
+}
+.hero.caution {
+  background: mix(@ba_tile, @ba_caution, 0.10);
+  border-color: alpha(@ba_caution, 0.55);
+}
+.hero.stop {
+  background: mix(@ba_tile, @ba_stop, 0.16);
+  border-color: alpha(@ba_stop, 0.72);
+}
+.hero.burn {
+  background: mix(@ba_tile, @ba_burn, 0.13);
+  border-color: alpha(@ba_burn, 0.62);
+}
+.hero-kicker { font-size: 11px; font-weight: bold; letter-spacing: 1px; }
+.hero-kicker.violet { color: @ba_violet; }
+.hero-kicker.go { color: @ba_go; }
+.hero-kicker.caution { color: @ba_caution; }
+.hero-kicker.stop { color: @ba_stop; }
+.hero-kicker.burn { color: @ba_burn; }
+.hero-title { font-size: 20px; font-weight: bold; color: @ba_bright; }
+
+button.act.stop {
+  color: @ba_bright;
+  border-color: @ba_stop;
+  background: alpha(@ba_stop, 0.24);
+}
+button.act.stop:hover { background: alpha(@ba_stop, 0.36); }
+button.act.burn {
+  color: @ba_bright;
+  border-color: @ba_burn;
+  background: alpha(@ba_burn, 0.22);
+}
+button.act.burn:hover { background: alpha(@ba_burn, 0.34); }
+button.act.caution {
+  color: @ba_caution;
+  border-color: alpha(@ba_caution, 0.62);
+  background: alpha(@ba_caution, 0.14);
+}
+button.act.caution:hover { background: alpha(@ba_caution, 0.24); }
+button.act.slim-btn { padding: 5px 10px; font-weight: normal; }
+button.ghost.link-btn { border: none; padding: 2px 4px; color: @ba_dim; }
+button.ghost.link-btn:hover { color: @ba_bright; background: transparent; }
+
+.stale-bar {
+  background: alpha(@ba_burn, 0.10);
+  border: 1px dashed alpha(@ba_burn, 0.58);
+  border-radius: 11px;
+  padding: 10px 14px;
+}
+
+.calm-box {
+  background: mix(@ba_well, @ba_go, 0.08);
+  border: 1px solid alpha(@ba_go, 0.42);
+  border-radius: 14px;
+  padding: 18px 20px;
+}
+.calm-badge {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 999px;
+  background: alpha(@ba_go, 0.16);
+  border: 1.5px solid @ba_go;
+  color: @ba_go;
+  font-size: 22px;
+  font-weight: bold;
+}
+
+.now-card {
+  background: @ba_tile;
+  border: 1px solid @ba_border;
+  border-top-width: 3px;
+  border-radius: 14px;
+  padding: 14px 15px;
+}
+.now-card.violet { border-top-color: @ba_violet; }
+.now-card.go { border-top-color: @ba_go; }
+.now-card.caution { border-top-color: @ba_caution; }
+.now-kicker { font-size: 11px; font-weight: bold; letter-spacing: 0.9px; }
+.now-kicker.violet { color: @ba_violet; }
+.now-kicker.go { color: @ba_go; }
+.now-kicker.caution { color: @ba_caution; }
+.now-title { font-size: 15px; font-weight: bold; color: @ba_bright; }
+.now-well {
+  background: @ba_well;
+  border: 1px solid alpha(@ba_border, 0.8);
+  border-radius: 10px;
+  padding: 10px 11px;
+}
+.dimmed { opacity: 0.48; }
+
+.chk-seg {
+  min-height: 5px;
+  border-radius: 3px;
+  background: @ba_track;
+}
+.chk-seg.on { background: @ba_caution; }
+
+button.row.mini-pill {
+  background: @ba_tile;
+  border: 1px solid @ba_border;
+  border-radius: 6px;
+  padding: 2px 8px;
+}
+button.row.mini-pill:hover { border-color: @ba_go; background: @ba_tile_hover; }
+
+.ticker {
+  background: @ba_well;
+  border: 1px solid alpha(@ba_border, 0.78);
+  border-radius: 11px;
+  padding: 8px 13px;
+}
+button.row.tick-pill {
+  background: alpha(@ba_go, 0.10);
+  border: 1px solid alpha(@ba_go, 0.32);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+button.row.tick-pill:hover { background: alpha(@ba_go, 0.18); border-color: @ba_go; }
+button.row.tick-pill.stale {
+  background: alpha(@ba_burn, 0.12);
+  border-color: alpha(@ba_burn, 0.48);
+}
+
 /* ---- bar-anchor v0.7.0 scale presets (board window + drawer) ---- */
 window.drawer.scale-comfort .panel { padding: 16px 16px 0 16px; }
 window.drawer.scale-comfort .panel .headline { font-size: 19.5px; }
@@ -505,6 +666,11 @@ window.drawer.scale-comfort .options { padding-left: 94px; }
 window.drawer.scale-comfort .bar-legend { font-size: 13px; }
 window.drawer.scale-comfort .lane { min-width: 300px; }
 window.drawer.scale-comfort .rail-legend { font-size: 14px; }
+window.drawer.scale-comfort .hero-title { font-size: 22.5px; }
+window.drawer.scale-comfort .hero-kicker { font-size: 12px; }
+window.drawer.scale-comfort .now-kicker { font-size: 12px; }
+window.drawer.scale-comfort .now-title { font-size: 16.5px; }
+window.drawer.scale-comfort .section-inline { font-size: 11.5px; }
 
 window.drawer.scale-large .panel { padding: 18px 18px 0 18px; }
 window.drawer.scale-large .panel .headline { font-size: 21px; }
@@ -546,3 +712,8 @@ window.drawer.scale-large .options { padding-left: 102px; }
 window.drawer.scale-large .bar-legend { font-size: 14px; }
 window.drawer.scale-large .lane { min-width: 320px; }
 window.drawer.scale-large .rail-legend { font-size: 15px; }
+window.drawer.scale-large .hero-title { font-size: 24px; }
+window.drawer.scale-large .hero-kicker { font-size: 12.5px; }
+window.drawer.scale-large .now-kicker { font-size: 12.5px; }
+window.drawer.scale-large .now-title { font-size: 17.5px; }
+window.drawer.scale-large .section-inline { font-size: 12px; }

@@ -9,6 +9,7 @@ use crate::views::board::BoardView;
 use crate::views::desk::DeskView;
 use crate::views::lines::LinesView;
 use crate::views::log::LogView;
+use crate::views::now::NowView;
 use crate::views::pulse::PulseView;
 use crate::views::{Tab, Tx};
 use bar_anchor::keys::{self, Nav, NavKeys, Press};
@@ -102,6 +103,7 @@ pub struct Shell {
     page: gtk::Box,
     stack: gtk::Stack,
     tabs: Vec<gtk::Button>,
+    now: Rc<NowView>,
     board: BoardView,
     desk: DeskView,
     lines: LinesView,
@@ -124,7 +126,7 @@ pub struct Shell {
     found_runs: RefCell<Vec<Run>>,
     snap: RefCell<Rc<Snapshot>>,
     tab: Cell<Tab>,
-    stale: RefCell<[bool; 5]>,
+    stale: RefCell<[bool; Tab::ALL.len()]>,
     opened: RefCell<Option<String>>,
     /// When the card showing was opened.
     opened_at: Cell<Instant>,
@@ -185,7 +187,7 @@ impl Shell {
         let mut tabs = Vec::new();
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
             let b = gtk::Button::builder()
-                .child(&keyed(tab.name(), &(i + 1).to_string()))
+                .child(&keyed(tab.name(), &i.to_string()))
                 .build();
             b.set_tooltip_text(Some(tab.question()));
             tab_box.append(&b);
@@ -234,11 +236,13 @@ impl Shell {
         stack.set_vexpand(true);
         stack.set_hhomogeneous(false);
         stack.set_vhomogeneous(false);
+        let now = NowView::new(tx.clone(), world.clone());
         let board = BoardView::new(tx.clone());
         let desk = DeskView::new(tx.clone(), world.clone());
         let lines = LinesView::new(tx.clone());
         let log = LogView::new(tx.clone());
         let pulse = PulseView::new();
+        stack.add_named(&now.root, Some(Tab::Now.id()));
         stack.add_named(&board.root, Some(Tab::Board.id()));
         stack.add_named(&desk.root, Some(Tab::Desk.id()));
         stack.add_named(&lines.root, Some(Tab::Lines.id()));
@@ -305,6 +309,7 @@ impl Shell {
             page,
             stack,
             tabs,
+            now,
             board,
             desk,
             lines,
@@ -324,8 +329,8 @@ impl Shell {
             found_list,
             found_runs: RefCell::new(vec![]),
             snap: RefCell::new(Rc::new(Snapshot::default())),
-            tab: Cell::new(Tab::Board),
-            stale: RefCell::new([true; 5]),
+            tab: Cell::new(Tab::Now),
+            stale: RefCell::new([true; Tab::ALL.len()]),
             opened: RefCell::new(None),
             opened_at: Cell::new(Instant::now()),
             drawn_at: Cell::new(0),
@@ -344,7 +349,7 @@ impl Shell {
         }
         shell.connect_line();
         shell.connect_keys();
-        shell.set_tab(Tab::Board);
+        shell.set_tab(Tab::Now);
         shell
     }
 
@@ -378,8 +383,18 @@ impl Shell {
 
     fn key(self: &Rc<Self>, press: Press) -> glib::Propagation {
         let stop = glib::Propagation::Stop;
+        // Tab 0 (`Now`) keeps keys 1-5 on Board..Pulse so existing muscle
+        // memory stays intact without touching bar-anchor.
+        if press.fresh
+            && !press.in_entry
+            && !keys::chord(press.mods)
+            && matches!(press.key, gdk::Key::_0 | gdk::Key::KP_0)
+        {
+            self.set_tab(Tab::Now);
+            return stop;
+        }
         let nav = press.nav(NavKeys {
-            tabs: Tab::ALL.len(),
+            tabs: Tab::ALL.len() - 1,
             filter: true,
             nested: self.opened.borrow().is_some(),
             typing: press.in_entry,
@@ -400,7 +415,7 @@ impl Shell {
                 return stop;
             }
             Some(Nav::Tab(i)) => {
-                if let Some(tab) = Tab::ALL.get(i) {
+                if let Some(tab) = Tab::ALL.get(i + 1) {
                     self.set_tab(*tab);
                 }
                 return stop;
@@ -441,6 +456,18 @@ impl Shell {
         if ch == 'n' {
             self.new_task("");
             return stop;
+        }
+        // Tab 0 (`Now`) keys with no card open: Enter runs the Hero, `a`
+        // approves quick clicks, `g` sends the top idle project, `s` starts
+        // the top unblocked hands task.
+        if self.tab.get() == Tab::Now && self.opened.borrow().is_none() {
+            match ch {
+                say::PICK_KEY if self.now.run_hero() => return stop,
+                'a' if self.now.approve_all() => return stop,
+                'g' if self.now.send_first() => return stop,
+                's' if self.now.start_first_hands() => return stop,
+                _ => {}
+            }
         }
         // The Board's keys with no card open: swap the projects and the
         // lanes, and send an agent to the first project.
@@ -599,6 +626,7 @@ impl Shell {
                 self.spark.widget().set_content_width(ui::scaled(72.0));
                 self.spark.widget().set_content_height(ui::scaled(24.0));
                 self.detail.apply_scale();
+                self.now.apply_scale();
                 self.board.apply_scale();
                 self.desk.apply_scale();
                 self.lines.apply_scale();
@@ -659,7 +687,7 @@ impl Shell {
 
     /// Redraws everything that shows the snapshot.
     fn refresh(self: &Rc<Self>) {
-        *self.stale.borrow_mut() = [true; 5];
+        *self.stale.borrow_mut() = [true; Tab::ALL.len()];
         self.drawn_at.set(self.snap.borrow().now);
         self.render_header();
         self.render(self.tab.get());
@@ -718,6 +746,7 @@ impl Shell {
         };
         let place = ui::Place::of(&root, &self.page);
         match tab {
+            Tab::Now => self.now.set(&s),
             Tab::Board => self.board.set(&s),
             Tab::Desk => self.desk.set(&s),
             Tab::Lines => self.lines.set(&s),
@@ -749,6 +778,7 @@ impl Shell {
         self.stack.set_visible_child_name(tab.id());
         if changed {
             match tab {
+                Tab::Now => self.now.play(),
                 Tab::Board => self.board.play(),
                 Tab::Desk => self.desk.play(),
                 Tab::Lines => self.lines.play(),

@@ -37,7 +37,7 @@ Usage:
 For screenshots and checking a layout without a desktop:
   --snapshot <file.json>        Draw a snapshot saved by `waybill snapshot`
   --shot <out.png>              Draw one frame into a PNG and exit
-  --tab <board|desk|lines|log|pulse>
+  --tab <now|board|desk|lines|log|pulse>
   --open <text>                 Open the first card whose title has <text>
   --do <words>                  Type <words> on the / line and press Enter
   --press <keys>                Press the open card's keys, one by one

@@ -377,7 +377,7 @@ impl BoardView {
     }
 }
 
-fn keyed_small(text: &str, key: &str) -> gtk::Box {
+pub(crate) fn keyed_small(text: &str, key: &str) -> gtk::Box {
     let inner = hbox(6);
     inner.append(&label(text, &[]));
     inner.append(&label(key, &["key"]));
@@ -385,7 +385,7 @@ fn keyed_small(text: &str, key: &str) -> gtk::Box {
 }
 
 /// Copies a project's go line and says so in the footer.
-fn send(w: &impl IsA<gtk::Widget>, tx: &Tx, project: &str, trusted: bool) {
+pub(crate) fn send(w: &impl IsA<gtk::Widget>, tx: &Tx, project: &str, trusted: bool) {
     w.as_ref().clipboard().set_text(&go_line(project, trusted));
     let _ = tx.send_blocking(Msg::Said(format!(
         "Copied the go line for {project}: paste it into a new session"

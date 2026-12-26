@@ -1180,6 +1180,272 @@ pub fn rail(f: &Frame, r: &Rail) {
     *r.hits.borrow_mut() = hits;
 }
 
+/// Compact circular progress ring showing how often the user took agents'
+/// picks (`taken / (taken + passed)`).
+pub fn pick_gauge(f: &Frame, data: &(u32, u32)) {
+    let (taken, passed) = *data;
+    let total = taken + passed;
+    let (cx, cy) = (f.w / 2.0, f.h / 2.0);
+    let r = (f.w.min(f.h) / 2.0 - 4.0 * f.scale).max(8.0);
+    let thick = (5.0 * f.scale).max(3.5);
+    f.cr.set_line_width(thick);
+    f.cr.set_line_cap(cairo::LineCap::Round);
+    f.ink(f.pal.fg, 0.14);
+    f.cr.arc(cx, cy, r, 0.0, TAU);
+    f.stroke();
+    let label = if total == 0 {
+        "-".to_string()
+    } else {
+        let share = taken as f64 / total as f64;
+        let sweep = share * TAU * f.grow;
+        if sweep > 0.01 {
+            f.ink(f.pal.violet, 1.0);
+            f.cr.arc(cx, cy, r, -FRAC_PI_2, -FRAC_PI_2 + sweep);
+            f.stroke();
+        }
+        format!("{}%", (share * 100.0).round())
+    };
+    f.font(10.5 * f.scale, true);
+    f.ink(f.pal.bright, 1.0);
+    f.text(&label, cx, cy + 3.8 * f.scale, Align::Center);
+}
+
+/// Data for the Send card's freight-car queue graphic.
+pub struct FreightCars {
+    /// Up to 3 `(priority, is_bug)` ready cars to draw directly.
+    pub cars: Vec<(char, bool)>,
+    pub overflow: usize,
+    pub yours: usize,
+    pub held: usize,
+}
+
+/// Draws ready tasks as solid-backed freight cars coupled along a track,
+/// leading toward waiting hands or held tasks.
+pub fn freight_cars(f: &Frame, q: &FreightCars) {
+    let s = f.scale;
+    let k = s.sqrt();
+    let cy = f.h / 2.0;
+    let car_h = (28.0 * s).min(f.h - 6.0).max(20.0);
+    let car_y = cy - car_h / 2.0;
+    let gap = 8.0 * s;
+    let has_tail = q.yours > 0 || q.held > 0;
+    let show_overflow = q.overflow > 0;
+    let shown_cars = q.cars.len().min(3);
+    let slots = shown_cars + usize::from(show_overflow);
+
+    let pad_x = 4.0 * s;
+    let arrow_w = if has_tail { 20.0 * s } else { 0.0 };
+    let tail_w = if has_tail { 64.0 * s } else { 0.0 };
+    let avail =
+        (f.w - pad_x * 2.0 - arrow_w - tail_w - gap * slots.saturating_sub(1) as f64).max(40.0);
+    let car_w = if slots == 0 {
+        0.0
+    } else {
+        (avail / slots as f64).min(68.0 * s).max(40.0 * s)
+    };
+
+    let mut x = pad_x;
+    let mut car_boxes: Vec<(f64, f64, bool, String)> = Vec::new();
+    for (pri, bug) in q.cars.iter().take(3) {
+        let p = match pri {
+            'H' | 'M' | 'L' => *pri,
+            _ => '-',
+        };
+        let text = if *bug {
+            format!("{p} bug")
+        } else {
+            format!("{p} task")
+        };
+        car_boxes.push((x, car_w, *bug, text));
+        x += car_w + gap;
+    }
+    if show_overflow {
+        car_boxes.push((
+            x,
+            (car_w * 0.72).max(32.0 * s),
+            false,
+            format!("+{}", q.overflow),
+        ));
+        x += (car_w * 0.72).max(32.0 * s);
+    } else if shown_cars > 0 {
+        x -= gap;
+    }
+
+    // Coupler segments strictly between cars (never behind text).
+    f.cr.set_line_width(2.0 * k);
+    f.ink(f.pal.border, 1.0);
+    for w in car_boxes.windows(2) {
+        let x1 = w[0].0 + w[0].1;
+        let x2 = w[1].0;
+        if x2 > x1 {
+            f.cr.move_to(x1, cy);
+            f.cr.line_to(x2, cy);
+            f.stroke();
+        }
+    }
+
+    // Draw solid-backed cars.
+    f.font(9.5 * s, true);
+    for (cx, cw, bug, text) in &car_boxes {
+        f.round_rect(*cx, car_y, *cw, car_h, 5.5 * k);
+        f.ink(f.pal.accent.mix(f.pal.well, 0.80), 1.0);
+        let _ = f.cr.fill_preserve();
+        f.ink(f.pal.accent, 0.88);
+        f.cr.set_line_width(1.25 * k);
+        f.stroke();
+
+        if *bug {
+            let dot_r = 3.0 * k;
+            let text_w = f.width(text);
+            let group_w = dot_r * 2.0 + 5.0 * s + text_w;
+            let start_x = cx + (cw - group_w) / 2.0;
+            f.ink(f.pal.bad, 1.0);
+            f.cr.new_sub_path();
+            f.cr.arc(start_x + dot_r, cy, dot_r, 0.0, TAU);
+            f.fill();
+            f.ink(f.pal.bright, 1.0);
+            f.text(
+                text,
+                start_x + dot_r * 2.0 + 5.0 * s,
+                cy + 3.4 * s,
+                Align::Left,
+            );
+        } else {
+            f.ink(f.pal.bright, 1.0);
+            f.text(text, cx + cw / 2.0, cy + 3.4 * s, Align::Center);
+        }
+    }
+
+    // Dashed arrow and waiting tail pill.
+    if has_tail {
+        let ax1 = x + 3.0 * s;
+        let ax2 = ax1 + arrow_w - 6.0 * s;
+        f.cr.set_dash(&[3.0 * k, 2.5 * k], 0.0);
+        f.ink(f.pal.dim, 0.9);
+        f.cr.set_line_width(1.5 * k);
+        f.cr.move_to(ax1, cy);
+        f.cr.line_to(ax2, cy);
+        f.stroke();
+        f.cr.set_dash(&[], 0.0);
+
+        f.cr.set_line_cap(cairo::LineCap::Round);
+        f.cr.move_to(ax2 - 3.5 * k, cy - 3.5 * k);
+        f.cr.line_to(ax2 + 0.5 * k, cy);
+        f.cr.line_to(ax2 - 3.5 * k, cy + 3.5 * k);
+        f.stroke();
+
+        let tx = ax2 + 5.0 * s;
+        let th = car_h - 4.0 * s;
+        let ty = cy - th / 2.0;
+        let (tail_color, label) = if q.yours > 0 {
+            (f.pal.warn, format!("{} yours", q.yours))
+        } else {
+            (f.pal.dim, format!("{} held", q.held))
+        };
+        f.round_rect(tx, ty, tail_w - 2.0 * s, th, 5.5 * k);
+        f.ink(tail_color.mix(f.pal.well, 0.86), 1.0);
+        let _ = f.cr.fill_preserve();
+        f.cr.set_dash(&[3.0 * k, 2.5 * k], 0.0);
+        f.ink(tail_color, 0.85);
+        f.cr.set_line_width(1.15 * k);
+        f.stroke();
+        f.cr.set_dash(&[], 0.0);
+        f.font(9.2 * s, true);
+        f.ink(tail_color, 1.0);
+        f.text(
+            &label,
+            tx + (tail_w - 2.0 * s) / 2.0,
+            cy + 3.2 * s,
+            Align::Center,
+        );
+    }
+}
+
+/// Data for the Hands card's mini fan-out rail graphic.
+pub struct MiniRail {
+    pub targets: Vec<String>,
+    pub more: usize,
+}
+
+/// Draws the top unblocked hands task as a glowing amber square fanning out
+/// along Bezier tracks to up to 3 unlocked downstream agent tasks.
+pub fn mini_rail(f: &Frame, r: &MiniRail) {
+    let s = f.scale;
+    let k = s.sqrt();
+    let count = r.targets.len().min(3);
+    if count == 0 {
+        return;
+    }
+    let rx = 20.0 * s;
+    let ry = f.h / 2.0;
+    let tx = (f.w * 0.34).clamp(74.0 * s, 108.0 * s);
+    let ys: Vec<f64> = match count {
+        1 => vec![ry],
+        2 => vec![f.h * 0.30, f.h * 0.70],
+        _ => vec![f.h * 0.19, f.h * 0.50, f.h * 0.81],
+    };
+
+    f.cr.set_line_cap(cairo::LineCap::Round);
+    f.cr.set_line_width(2.2 * k);
+    for &ty in &ys {
+        let ex = rx + (tx - rx) * f.grow;
+        let ey = ry + (ty - ry) * f.grow;
+        let mx = (rx + ex) / 2.0;
+        f.ink(f.pal.warn, 0.52);
+        f.cr.move_to(rx, ry);
+        if (ey - ry).abs() < 0.5 {
+            f.cr.line_to(ex, ey);
+        } else {
+            f.cr.curve_to(mx, ry, mx, ey, ex, ey);
+        }
+        f.stroke();
+    }
+
+    // Glowing amber square (your hands task).
+    let glow = 11.5 * k;
+    f.ink(f.pal.warn, 0.22);
+    f.round_rect(rx - glow, ry - glow, glow * 2.0, glow * 2.0, 5.0 * k);
+    f.fill();
+    let sq = 6.5 * k;
+    f.ink(f.pal.warn, 1.0);
+    f.round_rect(rx - sq, ry - sq, sq * 2.0, sq * 2.0, 2.8 * k);
+    f.fill();
+
+    // Unlocked cyan agent stops and short labels.
+    let label_x = tx + 10.0 * s;
+    let avail = (f.w - label_x - 4.0 * s).max(40.0);
+    f.font(9.8 * s, false);
+    let approx_chars = ((avail / (6.1 * s)).floor() as usize).max(8);
+    for (i, &ty) in ys.iter().enumerate() {
+        let stop_r = 4.2 * k;
+        f.ink(f.pal.well, 1.0);
+        f.cr.new_sub_path();
+        f.cr.arc(tx, ty, stop_r, 0.0, TAU);
+        let _ = f.cr.fill_preserve();
+        f.ink(f.pal.accent, 1.0);
+        f.cr.set_line_width(1.9 * k);
+        f.stroke();
+
+        let text = if i == count - 1 && r.more > 0 {
+            format!("+{} more", r.more)
+        } else {
+            wrap(&r.targets[i], approx_chars, 1)
+                .into_iter()
+                .next()
+                .unwrap_or_default()
+        };
+        f.ink(
+            if i == count - 1 && r.more > 0 {
+                f.pal.dim
+            } else {
+                f.pal.fg
+            },
+            1.0,
+        );
+        f.text(&text, label_x, ty + 3.4 * s, Align::Left);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

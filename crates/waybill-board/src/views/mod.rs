@@ -1,10 +1,11 @@
-//! The five views. Each owns its widgets, takes a snapshot in `set` and
+//! The six views. Each owns its widgets, takes a snapshot in `set` and
 //! plays its charts in when it comes on screen.
 
 pub mod board;
 pub mod desk;
 pub mod lines;
 pub mod log;
+pub mod now;
 pub mod pulse;
 
 use crate::shell::Msg;
