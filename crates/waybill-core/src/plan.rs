@@ -3,6 +3,7 @@
 //! are worked out here, once, so the board, the drawer and the phone show
 //! the same cards in the same order.
 
+use crate::claim::HoldState;
 use crate::model::{Card, Lane, ProjectGlance, Snapshot, Verdict};
 use serde::{Serialize, Serializer};
 
@@ -312,6 +313,310 @@ pub fn roster(s: &Snapshot) -> Roster {
     }
 }
 
+/// Summary counts for Tab 0's room strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct RoomCounts {
+    pub running: usize,
+    pub idle: usize,
+    pub clicks: usize,
+    pub open_calls: usize,
+    pub bottlenecks: usize,
+    pub alarms: usize,
+    pub stale: usize,
+    pub picks_taken: u32,
+    pub picks_passed: u32,
+}
+
+/// One candidate move in Tab 0's ordered Hero queue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Hero {
+    Alarm {
+        uuid: String,
+    },
+    Stale {
+        uuid: String,
+    },
+    Resume {
+        uuid: String,
+    },
+    Pick {
+        uuid: String,
+        option: String,
+    },
+    HeadsUp {
+        uuid: String,
+    },
+    Send {
+        project: String,
+        lead: Option<String>,
+        ready: usize,
+        frees: usize,
+        trusted: bool,
+        go: String,
+    },
+    Hands {
+        uuid: String,
+    },
+    Call {
+        uuid: String,
+    },
+}
+
+/// A 1-click decision pick or heads-up waiting to be looked over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum QuickItem {
+    Pick { uuid: String, option: String },
+    HeadsUp { uuid: String },
+}
+
+/// One ready task drawn as a freight car on the Send card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ReadyCar {
+    pub priority: char,
+    pub bug: bool,
+}
+
+/// An idle project ready to receive an agent session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SendMove {
+    pub project: String,
+    pub lead: Option<String>,
+    pub ready: usize,
+    pub yours: usize,
+    pub held: usize,
+    pub frees: usize,
+    pub trusted: bool,
+    pub go: String,
+    pub cars: Vec<ReadyCar>,
+}
+
+/// A started card shown in the live running strip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RunEntry {
+    pub uuid: String,
+    pub stale: bool,
+    pub person: bool,
+}
+
+/// Everything Tab 0 (`Now`) draws, computed once in the core so desktop and
+/// phone recommend the exact same next move.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct NowPlan {
+    pub room: RoomCounts,
+    pub hero: Vec<Hero>,
+    pub alarms: Vec<String>,
+    pub stale: Vec<String>,
+    pub quick: Vec<QuickItem>,
+    pub open_calls: Vec<String>,
+    pub send: Vec<SendMove>,
+    pub hands: Vec<String>,
+    pub running: Vec<RunEntry>,
+}
+
+fn quick_to_hero(q: &QuickItem) -> Hero {
+    match q {
+        QuickItem::Pick { uuid, option } => Hero::Pick {
+            uuid: uuid.clone(),
+            option: option.clone(),
+        },
+        QuickItem::HeadsUp { uuid } => Hero::HeadsUp { uuid: uuid.clone() },
+    }
+}
+
+fn send_to_hero(m: &SendMove) -> Hero {
+    Hero::Send {
+        project: m.project.clone(),
+        lead: m.lead.clone(),
+        ready: m.ready,
+        frees: m.frees,
+        trusted: m.trusted,
+        go: m.go.clone(),
+    }
+}
+
+/// Builds the zero-thought `Now` plan from a snapshot.
+pub fn now(s: &Snapshot) -> NowPlan {
+    let alarms: Vec<String> = crate::lamp::alarms(s)
+        .into_iter()
+        .map(|c| c.uuid.clone())
+        .collect();
+
+    let running: Vec<RunEntry> = s
+        .lane(Lane::Doing)
+        .into_iter()
+        .map(|c| {
+            let stale = c.hold.as_ref().is_some_and(|h| h.state == HoldState::Stale);
+            let person = c.hold.as_ref().is_some_and(|h| h.person);
+            RunEntry {
+                uuid: c.uuid.clone(),
+                stale,
+                person,
+            }
+        })
+        .collect();
+
+    let stale: Vec<String> = running
+        .iter()
+        .filter(|r| r.stale && !r.person)
+        .map(|r| r.uuid.clone())
+        .collect();
+
+    let resumes: Vec<String> = running
+        .iter()
+        .filter(|r| r.person)
+        .map(|r| r.uuid.clone())
+        .collect();
+
+    let yours = s.lane(Lane::Yours);
+    let mut quick: Vec<QuickItem> = yours
+        .iter()
+        .filter(|c| c.decision && !c.alarm)
+        .filter_map(|c| {
+            Some(QuickItem::Pick {
+                uuid: c.uuid.clone(),
+                option: c.pick.clone()?,
+            })
+        })
+        .collect();
+    for c in desk(s).heads_ups {
+        if !c.alarm {
+            quick.push(QuickItem::HeadsUp {
+                uuid: c.uuid.clone(),
+            });
+        }
+    }
+
+    let open_calls: Vec<String> = yours
+        .iter()
+        .filter(|c| c.decision && !c.alarm && c.pick.is_none())
+        .map(|c| c.uuid.clone())
+        .collect();
+
+    let ready_cards = s.lane(Lane::Ready);
+    let send: Vec<SendMove> = roster(s)
+        .rows
+        .into_iter()
+        .filter(|g| g.verdict == Verdict::Send)
+        .map(|g| {
+            let cars = ready_cards
+                .iter()
+                .filter(|c| c.project == g.project)
+                .take(6)
+                .map(|c| ReadyCar {
+                    priority: c.priority,
+                    bug: c.tags.iter().any(|t| t == "bug"),
+                })
+                .collect();
+            SendMove {
+                go: crate::agent::go_line(&g.project, g.trusted),
+                project: g.project,
+                lead: g.lead,
+                ready: g.ready,
+                yours: g.decisions + g.hands,
+                held: g.held,
+                frees: g.frees,
+                trusted: g.trusted,
+                cars,
+            }
+        })
+        .collect();
+
+    // Hard guard: never suggest blocked hands tasks on Tab 0.
+    let hands_cards: Vec<&Card> = yours
+        .iter()
+        .filter(|c| !c.decision && !c.alarm && !c.blocked)
+        .copied()
+        .collect();
+    let hands: Vec<String> = hands_cards.iter().map(|c| c.uuid.clone()).collect();
+    let (bottlenecks, standalone): (Vec<&Card>, Vec<&Card>) =
+        hands_cards.into_iter().partition(|c| !c.frees.is_empty());
+
+    let mut hero: Vec<Hero> = Vec::new();
+    let mut push = |item: Hero| {
+        if !hero.contains(&item) {
+            hero.push(item);
+        }
+    };
+    // 1. Alarms
+    for uuid in &alarms {
+        push(Hero::Alarm { uuid: uuid.clone() });
+    }
+    // 2. Stale sessions
+    for uuid in &stale {
+        push(Hero::Stale { uuid: uuid.clone() });
+    }
+    // 3. Resume your own starts
+    for uuid in &resumes {
+        push(Hero::Resume { uuid: uuid.clone() });
+    }
+    // 4. First quick pick or heads-up
+    if let Some(first) = quick.first() {
+        push(quick_to_hero(first));
+    }
+    // 5. First idle project to send an agent
+    if let Some(first) = send.first() {
+        push(send_to_hero(first));
+    }
+    // 6. First unblocked hands bottleneck
+    if let Some(first) = bottlenecks.first() {
+        push(Hero::Hands {
+            uuid: first.uuid.clone(),
+        });
+    }
+    // 7. First open judgment call
+    if let Some(first) = open_calls.first() {
+        push(Hero::Call {
+            uuid: first.clone(),
+        });
+    }
+    // 8. Remaining candidates so Next -> cycles cleanly across everything
+    for c in bottlenecks.iter().skip(1) {
+        push(Hero::Hands {
+            uuid: c.uuid.clone(),
+        });
+    }
+    for q in quick.iter().skip(1) {
+        push(quick_to_hero(q));
+    }
+    for m in send.iter().skip(1) {
+        push(send_to_hero(m));
+    }
+    for uuid in open_calls.iter().skip(1) {
+        push(Hero::Call { uuid: uuid.clone() });
+    }
+    for c in standalone {
+        push(Hero::Hands {
+            uuid: c.uuid.clone(),
+        });
+    }
+
+    let room = RoomCounts {
+        running: running.len(),
+        idle: send.len(),
+        clicks: quick.len(),
+        open_calls: open_calls.len(),
+        bottlenecks: bottlenecks.len(),
+        alarms: alarms.len(),
+        stale: stale.len(),
+        picks_taken: s.pulse.picks_taken,
+        picks_passed: s.pulse.picks_passed,
+    };
+
+    NowPlan {
+        room,
+        hero,
+        alarms,
+        stale,
+        quick,
+        open_calls,
+        send,
+        hands,
+        running,
+    }
+}
+
 /// One lane of the board, in order.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Column<'a> {
@@ -406,5 +711,108 @@ mod tests {
         assert_eq!(h.count, "12 tasks wait on you.");
         assert_eq!(h.holding.as_deref(), Some("4 of them hold up 8 others."));
         assert_eq!(h.broke, None);
+    }
+
+    #[test]
+    fn now_on_demo_orders_hero_and_excludes_blocked_hands() {
+        let s = demo();
+        let n = now(&s);
+        let discount = s
+            .cards
+            .iter()
+            .find(|c| c.title == "Pick the launch discount")
+            .unwrap();
+        let lantern = s
+            .cards
+            .iter()
+            .find(|c| c.title == "Playtest the lantern level")
+            .unwrap();
+        let blocked_phone = s
+            .cards
+            .iter()
+            .find(|c| c.title == "Checkout: playtest on a real phone")
+            .unwrap();
+        assert_eq!(
+            n.hero[0],
+            Hero::Pick {
+                uuid: discount.uuid.clone(),
+                option: "10% for the first week".into(),
+            }
+        );
+        assert!(matches!(&n.hero[1], Hero::Send { project, .. } if project == "atlas"));
+        assert_eq!(
+            n.hero[2],
+            Hero::Hands {
+                uuid: lantern.uuid.clone(),
+            }
+        );
+        assert!(!n.hands.contains(&blocked_phone.uuid));
+        assert_eq!(
+            lantern.checks,
+            Some(crate::model::Checks { done: 2, total: 5 })
+        );
+        assert!(discount.why.as_deref().is_some_and(|w| !w.is_empty()));
+        assert_eq!(n.room.running, 4);
+        assert_eq!(n.room.idle, 3);
+        assert_eq!(n.room.clicks, 2);
+        assert_eq!(n.room.open_calls, 1);
+        assert_eq!(n.room.bottlenecks, 3);
+        assert_eq!(n.room.alarms, 0);
+        assert_eq!(n.room.stale, 0);
+    }
+
+    #[test]
+    fn now_prioritizes_alarm_stale_resume_and_handles_calm() {
+        let mut s = demo();
+        let doing_uuids: Vec<String> = s.lane(Lane::Doing).iter().map(|c| c.uuid.clone()).collect();
+        let resume_id = doing_uuids[0].clone();
+        let stale_id = doing_uuids[1].clone();
+        let alarm_id = s
+            .cards
+            .iter()
+            .find(|c| c.ended.is_none() && c.uuid != resume_id && c.uuid != stale_id)
+            .unwrap()
+            .uuid
+            .clone();
+
+        s.cards
+            .iter_mut()
+            .find(|c| c.uuid == resume_id)
+            .unwrap()
+            .hold = Some(crate::claim::Hold {
+            state: HoldState::Held,
+            who: "nate, at the board".into(),
+            session: String::new(),
+            person: true,
+        });
+        s.cards
+            .iter_mut()
+            .find(|c| c.uuid == stale_id)
+            .unwrap()
+            .hold = Some(crate::claim::Hold {
+            state: HoldState::Stale,
+            who: "claude".into(),
+            session: String::new(),
+            person: false,
+        });
+        s.cards
+            .iter_mut()
+            .find(|c| c.uuid == alarm_id)
+            .unwrap()
+            .alarm = true;
+
+        let n = now(&s);
+        assert_eq!(n.hero[0], Hero::Alarm { uuid: alarm_id });
+        assert_eq!(n.hero[1], Hero::Stale { uuid: stale_id });
+        assert_eq!(n.hero[2], Hero::Resume { uuid: resume_id });
+        assert_eq!(n.room.alarms, 1);
+        assert_eq!(n.room.stale, 1);
+
+        // Calm list with no open cards returns an empty hero queue.
+        let calm = Snapshot::default();
+        let c = now(&calm);
+        assert!(c.hero.is_empty());
+        assert_eq!(c.room.alarms, 0);
+        assert_eq!(c.room.idle, 0);
     }
 }

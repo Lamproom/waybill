@@ -172,6 +172,13 @@ pub struct Visit {
     pub shas: Vec<String>,
 }
 
+/// Progress across `- [x]` and `- [ ]` checkboxes in a card's note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checks {
+    pub done: u16,
+    pub total: u16,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Card {
     pub uuid: String,
@@ -227,6 +234,13 @@ pub struct Card {
     /// over, from the last `SETTLE_DAYS`. Filled in from the note.
     #[serde(default)]
     pub heads_ups: Vec<crate::note::HeadsUp>,
+    /// On an open decision: the note's `Why:` (when there is a pick) or
+    /// `Open:` (when left to the user) line. Filled in from the note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// On an open card of yours: checkbox progress read from its note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<Checks>,
 }
 
 impl Card {
@@ -340,20 +354,38 @@ pub fn waiting_heads_ups(md: &str, today: i64) -> Vec<crate::note::HeadsUp> {
         .collect()
 }
 
-/// Fills in what the notes say about choices: each open decision's pick,
-/// and the heads-ups waiting on flagged cards. `read` gives a card's note.
+/// Fills in what the notes say about choices and checklist progress: each
+/// open decision's pick and rationale, the heads-ups waiting on flagged
+/// cards, and checkbox counts on open cards of yours. `read` gives a card's
+/// note.
 pub fn read_choices(snap: &mut Snapshot, read: impl Fn(&Card) -> Option<String>) {
     let day = today(snap);
-    for c in snap
-        .cards
-        .iter_mut()
-        .filter(|c| c.has_note && ((c.decision && c.ended.is_none()) || c.flagged))
-    {
+    for c in snap.cards.iter_mut().filter(|c| {
+        c.has_note
+            && ((c.yours && c.ended.is_none()) || (c.decision && c.ended.is_none()) || c.flagged)
+    }) {
         let Some(md) = read(c) else { continue };
         if c.decision && c.ended.is_none() {
             let ch = crate::note::choices(&md);
             c.left_open = ch.pick.is_none() && ch.open.is_some();
+            c.why = if ch.pick.is_some() { ch.why } else { ch.open };
             c.pick = ch.pick;
+        }
+        if c.yours && c.ended.is_none() {
+            let (mut done, mut total) = (0u16, 0u16);
+            for block in crate::note::parse(&md) {
+                if let crate::note::Block::Bullet {
+                    check: Some(checked),
+                    ..
+                } = block
+                {
+                    total = total.saturating_add(1);
+                    if checked {
+                        done = done.saturating_add(1);
+                    }
+                }
+            }
+            c.checks = (total > 0).then_some(Checks { done, total });
         }
         if c.flagged {
             c.heads_ups = waiting_heads_ups(&md, day);
@@ -775,6 +807,8 @@ pub fn build(
             left_open: false,
             flagged: t.has_tag(&rules.heads_up),
             heads_ups: Vec::new(),
+            why: None,
+            checks: None,
         });
     }
     // Newest first; within one second, a close reads above its visit.

@@ -82,7 +82,8 @@
       "pick": null,
       "left_open": true,
       "flagged": false,
-      "heads_ups": []
+      "heads_ups": [],
+      "why": "both are correct; it comes down to what the accountant expects to see."
     },
     {
       "uuid": "9c746214-3f97-42de-ac4a-c82b2c478557",
@@ -134,7 +135,8 @@
       "pick": "10% for the first week",
       "left_open": false,
       "flagged": false,
-      "heads_ups": []
+      "heads_ups": [],
+      "why": "it matches the last sale, which lifted orders for nine days, and keeps the margin above 30%."
     }
   ],
   "rest": [
@@ -184,7 +186,11 @@
       "pick": null,
       "left_open": false,
       "flagged": false,
-      "heads_ups": []
+      "heads_ups": [],
+      "checks": {
+        "done": 2,
+        "total": 5
+      }
     },
     {
       "uuid": "71cf22d9-e48e-47d8-a365-44ff18021e83",

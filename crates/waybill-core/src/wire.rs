@@ -90,6 +90,8 @@ pub struct Screen<'a> {
     pub outcomes: Vec<OutcomeLine>,
     /// Every project by what it needs.
     pub roster: RosterLine,
+    /// Tab 0's zero-thought next-move plan.
+    pub now: plan::NowPlan,
 }
 
 /// One project on the roster, with the words the phone shows for it.
@@ -193,6 +195,7 @@ pub fn screen<'a>(
         projects,
         outcomes: outcomes(palette),
         roster: roster(s),
+        now: plan::now(s),
     }
 }
 
@@ -345,7 +348,10 @@ mod tests {
         assert_eq!(json["lamp"]["state"], "needs-you");
         assert_eq!(json["columns"][0]["lane"], "ready");
         assert_eq!(json["palette"]["warn"], "#ebcb8bff");
-        assert_eq!(json["views"][1]["id"], "desk");
+        assert_eq!(json["views"][0]["id"], "now");
+        assert_eq!(json["views"][1]["id"], "board");
+        assert_eq!(json["views"][2]["id"], "desk");
+        assert_eq!(json["now"]["hero"][0]["kind"], "pick");
         assert_eq!(json["roster"]["rows"][0]["verdict"], "send");
         assert_eq!(json["roster"]["rows"][0]["name"], "Send Claude");
         assert!(json["roster"]["rows"][0]["go"].is_string());

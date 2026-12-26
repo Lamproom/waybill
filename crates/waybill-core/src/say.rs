@@ -11,9 +11,10 @@ use crate::model::{Card, Lane, Outcome};
 use serde::Serialize;
 use std::path::Path;
 
-/// The five views, in the order of their keys.
+/// The six views, in the order of their keys (`0` for Now, `1`-`5` for the rest).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
+    Now,
     Board,
     Desk,
     Lines,
@@ -22,10 +23,18 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [View; 5] = [View::Board, View::Desk, View::Lines, View::Log, View::Pulse];
+    pub const ALL: [View; 6] = [
+        View::Now,
+        View::Board,
+        View::Desk,
+        View::Lines,
+        View::Log,
+        View::Pulse,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
+            View::Now => "Now",
             View::Board => "Board",
             View::Desk => "Desk",
             View::Lines => "Lines",
@@ -36,6 +45,7 @@ impl View {
 
     pub fn id(self) -> &'static str {
         match self {
+            View::Now => "now",
             View::Board => "board",
             View::Desk => "desk",
             View::Lines => "lines",
@@ -47,6 +57,7 @@ impl View {
     /// The one question the view answers.
     pub fn question(self) -> &'static str {
         match self {
+            View::Now => "What should I do right now?",
             View::Board => "Where is everything right now?",
             View::Desk => "What is waiting on me, and what does it free?",
             View::Lines => "What has to happen in what order?",

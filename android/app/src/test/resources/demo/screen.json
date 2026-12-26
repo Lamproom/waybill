@@ -7201,7 +7201,11 @@
         "pick": null,
         "left_open": false,
         "flagged": false,
-        "heads_ups": []
+        "heads_ups": [],
+        "checks": {
+          "done": 2,
+          "total": 5
+        }
       },
       {
         "uuid": "b8512378-dd20-4086-a6a5-1f5876b1b842",
@@ -7936,7 +7940,8 @@
         "pick": "10% for the first week",
         "left_open": false,
         "flagged": false,
-        "heads_ups": []
+        "heads_ups": [],
+        "why": "it matches the last sale, which lifted orders for nine days, and keeps the margin above 30%."
       },
       {
         "uuid": "a98912a9-6cce-4f03-a375-24ae20247a04",
@@ -7980,7 +7985,8 @@
         "pick": null,
         "left_open": true,
         "flagged": false,
-        "heads_ups": []
+        "heads_ups": [],
+        "why": "both are correct; it comes down to what the accountant expects to see."
       },
       {
         "uuid": "f47ba3d4-fb50-4d84-adbe-e6ec89770849",
@@ -16662,6 +16668,11 @@
   },
   "views": [
     {
+      "id": "now",
+      "name": "Now",
+      "question": "What should I do right now?"
+    },
+    {
       "id": "board",
       "name": "Board",
       "question": "Where is everything right now?"
@@ -16914,5 +16925,194 @@
     ],
     "waiting": [],
     "most": 10
+  },
+  "now": {
+    "room": {
+      "running": 4,
+      "idle": 3,
+      "clicks": 2,
+      "open_calls": 1,
+      "bottlenecks": 3,
+      "alarms": 0,
+      "stale": 0,
+      "picks_taken": 24,
+      "picks_passed": 3
+    },
+    "hero": [
+      {
+        "kind": "pick",
+        "uuid": "9c746214-3f97-42de-ac4a-c82b2c478557",
+        "option": "10% for the first week"
+      },
+      {
+        "kind": "send",
+        "project": "atlas",
+        "lead": "5f6a6b7e-0fa5-4ab9-a59c-ad1f4f8985fe",
+        "ready": 2,
+        "frees": 0,
+        "trusted": false,
+        "go": "Work the atlas project: run `waybill next --project atlas`, finish what it hands you, and keep going until nothing is ready. When a fork is cheap to undo, take your pick and keep working: `waybill ask ID --proceed --pick ... --why ...` notes it for me to look over. Otherwise, file it with `waybill ask --pick` (the option you would take, with --why) and move on to the next ready task instead of asking me here."
+      },
+      {
+        "kind": "hands",
+        "uuid": "c8efb980-e98e-4d9f-aec9-132573ff13aa"
+      },
+      {
+        "kind": "call",
+        "uuid": "a98912a9-6cce-4f03-a375-24ae20247a04"
+      },
+      {
+        "kind": "hands",
+        "uuid": "71cf22d9-e48e-47d8-a365-44ff18021e83"
+      },
+      {
+        "kind": "hands",
+        "uuid": "516a5744-64bd-4724-aee0-9ed1fe53b966"
+      },
+      {
+        "kind": "heads_up",
+        "uuid": "29dc7a15-0535-460a-aec0-b784e04f11e4"
+      },
+      {
+        "kind": "send",
+        "project": "android",
+        "lead": "5033887e-f65e-4789-abbd-a77b4ec1c8aa",
+        "ready": 1,
+        "frees": 0,
+        "trusted": false,
+        "go": "Work the android project: run `waybill next --project android`, finish what it hands you, and keep going until nothing is ready. When a fork is cheap to undo, take your pick and keep working: `waybill ask ID --proceed --pick ... --why ...` notes it for me to look over. Otherwise, file it with `waybill ask --pick` (the option you would take, with --why) and move on to the next ready task instead of asking me here."
+      },
+      {
+        "kind": "send",
+        "project": "homelab",
+        "lead": "659be206-a7ef-414f-ae13-9bad0178316d",
+        "ready": 1,
+        "frees": 0,
+        "trusted": false,
+        "go": "Work the homelab project: run `waybill next --project homelab`, finish what it hands you, and keep going until nothing is ready. When a fork is cheap to undo, take your pick and keep working: `waybill ask ID --proceed --pick ... --why ...` notes it for me to look over. Otherwise, file it with `waybill ask --pick` (the option you would take, with --why) and move on to the next ready task instead of asking me here."
+      },
+      {
+        "kind": "hands",
+        "uuid": "7ab3dde5-d67a-4485-a539-7acb1f1e9dfe"
+      },
+      {
+        "kind": "hands",
+        "uuid": "dbf23f60-da15-42ef-a783-d7f11d3a6b8e"
+      },
+      {
+        "kind": "hands",
+        "uuid": "f47ba3d4-fb50-4d84-adbe-e6ec89770849"
+      },
+      {
+        "kind": "hands",
+        "uuid": "090a717a-e797-4a4a-aca9-1efa81f71e1b"
+      },
+      {
+        "kind": "hands",
+        "uuid": "3a7685a2-0064-491b-acc6-bb46f15a3ed7"
+      }
+    ],
+    "alarms": [],
+    "stale": [],
+    "quick": [
+      {
+        "kind": "pick",
+        "uuid": "9c746214-3f97-42de-ac4a-c82b2c478557",
+        "option": "10% for the first week"
+      },
+      {
+        "kind": "heads_up",
+        "uuid": "29dc7a15-0535-460a-aec0-b784e04f11e4"
+      }
+    ],
+    "open_calls": [
+      "a98912a9-6cce-4f03-a375-24ae20247a04"
+    ],
+    "send": [
+      {
+        "project": "atlas",
+        "lead": "5f6a6b7e-0fa5-4ab9-a59c-ad1f4f8985fe",
+        "ready": 2,
+        "yours": 2,
+        "held": 2,
+        "frees": 0,
+        "trusted": false,
+        "go": "Work the atlas project: run `waybill next --project atlas`, finish what it hands you, and keep going until nothing is ready. When a fork is cheap to undo, take your pick and keep working: `waybill ask ID --proceed --pick ... --why ...` notes it for me to look over. Otherwise, file it with `waybill ask --pick` (the option you would take, with --why) and move on to the next ready task instead of asking me here.",
+        "cars": [
+          {
+            "priority": "M",
+            "bug": true
+          },
+          {
+            "priority": "L",
+            "bug": false
+          }
+        ]
+      },
+      {
+        "project": "android",
+        "lead": "5033887e-f65e-4789-abbd-a77b4ec1c8aa",
+        "ready": 1,
+        "yours": 2,
+        "held": 1,
+        "frees": 0,
+        "trusted": false,
+        "go": "Work the android project: run `waybill next --project android`, finish what it hands you, and keep going until nothing is ready. When a fork is cheap to undo, take your pick and keep working: `waybill ask ID --proceed --pick ... --why ...` notes it for me to look over. Otherwise, file it with `waybill ask --pick` (the option you would take, with --why) and move on to the next ready task instead of asking me here.",
+        "cars": [
+          {
+            "priority": "L",
+            "bug": false
+          }
+        ]
+      },
+      {
+        "project": "homelab",
+        "lead": "659be206-a7ef-414f-ae13-9bad0178316d",
+        "ready": 1,
+        "yours": 1,
+        "held": 0,
+        "frees": 0,
+        "trusted": false,
+        "go": "Work the homelab project: run `waybill next --project homelab`, finish what it hands you, and keep going until nothing is ready. When a fork is cheap to undo, take your pick and keep working: `waybill ask ID --proceed --pick ... --why ...` notes it for me to look over. Otherwise, file it with `waybill ask --pick` (the option you would take, with --why) and move on to the next ready task instead of asking me here.",
+        "cars": [
+          {
+            "priority": "L",
+            "bug": false
+          }
+        ]
+      }
+    ],
+    "hands": [
+      "c8efb980-e98e-4d9f-aec9-132573ff13aa",
+      "71cf22d9-e48e-47d8-a365-44ff18021e83",
+      "516a5744-64bd-4724-aee0-9ed1fe53b966",
+      "7ab3dde5-d67a-4485-a539-7acb1f1e9dfe",
+      "dbf23f60-da15-42ef-a783-d7f11d3a6b8e",
+      "f47ba3d4-fb50-4d84-adbe-e6ec89770849",
+      "090a717a-e797-4a4a-aca9-1efa81f71e1b",
+      "3a7685a2-0064-491b-acc6-bb46f15a3ed7"
+    ],
+    "running": [
+      {
+        "uuid": "81c9212f-261b-4903-a1cc-08fb0ba96f18",
+        "stale": false,
+        "person": false
+      },
+      {
+        "uuid": "0d5da036-4479-4cf1-adea-eeffc5c2f6ea",
+        "stale": false,
+        "person": false
+      },
+      {
+        "uuid": "453b6824-7dc3-4893-a19b-13deff18f494",
+        "stale": false,
+        "person": false
+      },
+      {
+        "uuid": "29dc7a15-0535-460a-aec0-b784e04f11e4",
+        "stale": false,
+        "person": false
+      }
+    ]
   }
 }
