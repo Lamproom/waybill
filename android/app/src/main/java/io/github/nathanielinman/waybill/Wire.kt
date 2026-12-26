@@ -25,6 +25,9 @@ data class Visit(val at: Long, val text: String, val shas: List<String> = emptyL
 data class Hold(val state: String, val who: String = "", val session: String = "", val person: Boolean = false)
 
 @Serializable
+data class Checks(val done: Int = 0, val total: Int = 0)
+
+@Serializable
 data class Card(
     val uuid: String,
     val title: String,
@@ -59,6 +62,10 @@ data class Card(
     val left_open: Boolean = false,
     /** Forks its agent settled itself, waiting for you to look them over. */
     val heads_ups: List<HeadsUp> = emptyList(),
+    /** On an open decision: the note's Why: or Open: line. */
+    val why: String? = null,
+    /** On an open card of yours: checkbox progress read from its note. */
+    val checks: Checks? = null,
 ) {
     val short: String get() = uuid.take(8)
     val open: Boolean get() = ended == null
@@ -177,6 +184,8 @@ data class Pulse(
     val decisions_dropped: Drops = Drops(),
     val holding: Int = 0,
     val held_up: Int = 0,
+    val picks_taken: Int = 0,
+    val picks_passed: Int = 0,
 )
 
 @Serializable
@@ -278,6 +287,8 @@ data class Screen(
     val outcomes: List<OutcomeLine> = emptyList(),
     /** Every project by what it needs. */
     val roster: RosterLine = RosterLine(),
+    /** Tab 0's zero-thought next-move plan. */
+    val now: NowPlan = NowPlan(),
 ) {
     private val byUuid: Map<String, Card> by lazy { snapshot.cards.associateBy { it.uuid } }
 
@@ -342,6 +353,78 @@ data class RosterLine(
     val rows: List<RosterRow> = emptyList(),
     val waiting: List<String> = emptyList(),
     val most: Int = 1,
+)
+
+@Serializable
+data class RoomCounts(
+    val running: Int = 0,
+    val idle: Int = 0,
+    val clicks: Int = 0,
+    val open_calls: Int = 0,
+    val bottlenecks: Int = 0,
+    val alarms: Int = 0,
+    val stale: Int = 0,
+    val picks_taken: Int = 0,
+    val picks_passed: Int = 0,
+)
+
+@Serializable
+data class NowHero(
+    val kind: String = "",
+    val uuid: String? = null,
+    val option: String? = null,
+    val project: String? = null,
+    val lead: String? = null,
+    val ready: Int = 0,
+    val frees: Int = 0,
+    val trusted: Boolean = false,
+    val go: String? = null,
+)
+
+@Serializable
+data class NowQuickItem(
+    val kind: String = "",
+    val uuid: String,
+    val option: String? = null,
+)
+
+@Serializable
+data class ReadyCar(
+    val priority: String = " ",
+    val bug: Boolean = false,
+)
+
+@Serializable
+data class SendMove(
+    val project: String,
+    val lead: String? = null,
+    val ready: Int = 0,
+    val yours: Int = 0,
+    val held: Int = 0,
+    val frees: Int = 0,
+    val trusted: Boolean = false,
+    val go: String = "",
+    val cars: List<ReadyCar> = emptyList(),
+)
+
+@Serializable
+data class RunEntry(
+    val uuid: String,
+    val stale: Boolean = false,
+    val person: Boolean = false,
+)
+
+@Serializable
+data class NowPlan(
+    val room: RoomCounts = RoomCounts(),
+    val hero: List<NowHero> = emptyList(),
+    val alarms: List<String> = emptyList(),
+    val stale: List<String> = emptyList(),
+    val quick: List<NowQuickItem> = emptyList(),
+    val open_calls: List<String> = emptyList(),
+    val send: List<SendMove> = emptyList(),
+    val hands: List<String> = emptyList(),
+    val running: List<RunEntry> = emptyList(),
 )
 
 /** The short version, for the widget, the tile and notifications. */

@@ -13,7 +13,10 @@ class WireTest {
         assertEquals(WIRE, s.wire)
         assertEquals("needs-you", s.lamp.state)
         assertEquals("12 tasks wait on you.", s.headline.count)
-        assertEquals(listOf("board", "desk", "lines", "log", "pulse"), s.views.map { it.id })
+        assertEquals(listOf("now", "board", "desk", "lines", "log", "pulse"), s.views.map { it.id })
+        assertEquals("pick", s.now.hero.first().kind)
+        val blockedPhone = Fixtures.card("Checkout: playtest on a real phone")
+        assertTrue(!s.now.hands.contains(blockedPhone.uuid))
         assertEquals("ready", s.columns.first().lane)
         // Every uuid the desk's plan names is a card in the snapshot.
         val named = s.columns.flatMap { it.cards } + s.desk.frees + s.desk.decisions + s.desk.hands

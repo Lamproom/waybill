@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 data class UiState(
     val pairing: Pairing? = null,
     val screen: Screen? = null,
-    val tab: String = "desk",
+    val tab: String = "now",
     val openCard: String? = null,
     val page: Page? = null,
     val status: Status = Status(),

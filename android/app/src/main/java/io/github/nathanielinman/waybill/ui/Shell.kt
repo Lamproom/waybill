@@ -61,8 +61,8 @@ fun Header(screen: Screen, tab: String) {
 fun Tabs(screen: Screen, tab: String, onTab: (String) -> Unit) {
     val c = LocalColors.current
     Row(
-        Modifier.fillMaxWidth().background(c.well).padding(horizontal = 8.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
+        Modifier.fillMaxWidth().background(c.well).padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         screen.views.forEach { v ->
             val on = v.id == tab
@@ -71,11 +71,11 @@ fun Tabs(screen: Screen, tab: String, onTab: (String) -> Unit) {
                 Modifier.clip(RoundedCornerShape(14.dp))
                     .background(if (on) c.accent else c.well)
                     .clickable { onTab(v.id) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 7.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                T(v.name, Type.small, if (on) c.well else c.fg, bold = on)
+                T(v.name, Type.small, if (on) c.well else c.fg, bold = on, lines = 1)
                 if (badge > 0) T(badge.toString(), Type.small.copy(fontSize = 10.sp), if (on) c.well else c.warn, bold = true)
             }
         }
@@ -159,11 +159,13 @@ fun Shell(
             }
             Box(Modifier.weight(1f)) {
                 when (tab) {
+                    "now" -> NowView(screen, acts)
                     "board" -> BoardView(screen, acts, firstLane)
+                    "desk" -> DeskView(screen, acts)
                     "lines" -> LinesView(screen, acts)
                     "log" -> LogView(screen, acts, since)
                     "pulse" -> PulseView(screen)
-                    else -> DeskView(screen, acts)
+                    else -> NowView(screen, acts)
                 }
             }
             Column(Modifier.imePadding()) {

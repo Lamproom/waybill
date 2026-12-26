@@ -63,6 +63,9 @@ class ScreensTest {
     )
 
     @Test
+    fun now() = shot("now") { app("now") }
+
+    @Test
     fun desk() = shot("desk") { app("desk") }
 
     @Test
