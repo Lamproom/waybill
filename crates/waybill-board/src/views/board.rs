@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use waybill_core::agent::go_line;
 use waybill_core::claim::HoldState;
+use waybill_core::clock;
 use waybill_core::model::{Card, Lane, Outcome, ProjectGlance, Snapshot, Verdict};
 use waybill_core::plan::{self, Roster};
 use waybill_core::say::{Action, dropped};
@@ -45,6 +46,7 @@ pub struct BoardView {
     bars: RefCell<Vec<Split>>,
     /// The project the first Send tile is for, for `g`.
     first_send: RefCell<Option<(String, bool)>>,
+    clocks: ui::Clocks,
 }
 
 const COLUMNS: [(Lane, &str, &str, &str); 5] = [
@@ -218,9 +220,14 @@ impl BoardView {
             stack,
             bars: RefCell::new(Vec::new()),
             first_send: RefCell::new(None),
+            clocks: ui::Clocks::default(),
         };
         view.apply_scale();
         view
+    }
+
+    pub fn update_time(&self, now: i64) {
+        self.clocks.update(now);
     }
 
     pub fn apply_scale(&self) {
@@ -310,6 +317,7 @@ impl BoardView {
     }
 
     pub fn set(&self, s: &Snapshot) {
+        self.clocks.clear();
         self.set_projects(s);
         let pal = theme::current();
         *self.standing.borrow_mut() = s
@@ -346,7 +354,7 @@ impl BoardView {
                 col.list.append(&ui::wrapped(empty, &["empty"], 3));
             }
             for c in cards {
-                col.list.append(&card(s, c, &self.tx));
+                col.list.append(&card(s, c, &self.tx, &self.clocks));
             }
             if col.lane == Lane::Held {
                 let parked = s.lane(Lane::Parked);
@@ -358,7 +366,7 @@ impl BoardView {
                     head.append(&label(&parked.len().to_string(), &["dim", "num"]));
                     col.list.append(&head);
                     for c in parked {
-                        let b = card(s, c, &self.tx);
+                        let b = card(s, c, &self.tx, &self.clocks);
                         b.add_css_class("parked");
                         col.list.append(&b);
                     }
@@ -541,7 +549,7 @@ const BAR_WIDTH: i32 = 260;
 
 /// One task as a card. The whole card is a button that opens it, and it can
 /// be dragged to another lane.
-pub fn card(s: &Snapshot, c: &Card, tx: &Tx) -> gtk::Button {
+pub fn card(s: &Snapshot, c: &Card, tx: &Tx, clocks: &ui::Clocks) -> gtk::Button {
     let body = vbox(7);
     let gone = c.outcome.filter(|o| o.dropped());
     body.append(&match gone {
@@ -616,6 +624,7 @@ pub fn card(s: &Snapshot, c: &Card, tx: &Tx) -> gtk::Button {
             (_, Some(HoldState::Stale)) => "left from before the last boot".to_string(),
             _ => "no claim".to_string(),
         };
+        let since = c.started.unwrap_or(c.entry);
         let l = label(
             &format!(
                 "{} · {who}",
@@ -627,6 +636,15 @@ pub fn card(s: &Snapshot, c: &Card, tx: &Tx) -> gtk::Button {
             &["num", "small", if stale { "stop" } else { "go" }],
         );
         l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        clocks.watch(&l, move |now| {
+            format!(
+                "{} · {who}",
+                match clock::span(now - since).as_str() {
+                    "now" => "just started".to_string(),
+                    age => format!("held {age}"),
+                }
+            )
+        });
         hold.append(&l);
         body.append(&hold);
     }
@@ -635,13 +653,21 @@ pub fn card(s: &Snapshot, c: &Card, tx: &Tx) -> gtk::Button {
         let n = c.visits.len();
         let last = c.visits.iter().map(|v| v.at).max().unwrap_or(c.entry);
         let ago = ui::ago(s.now - last);
-        foot.append(&label(
+        let last_lbl = label(
             &format!(
                 "{n} {} · last {ago}",
                 if n == 1 { "visit" } else { "visits" }
             ),
             &["dim", "small"],
-        ));
+        );
+        clocks.watch(&last_lbl, move |now| {
+            format!(
+                "{n} {} · last {}",
+                if n == 1 { "visit" } else { "visits" },
+                ui::ago(now - last)
+            )
+        });
+        foot.append(&last_lbl);
         foot.append(&ui::spring());
         if c.activity.iter().any(|v| *v > 0) {
             let bars = Canvas::new(

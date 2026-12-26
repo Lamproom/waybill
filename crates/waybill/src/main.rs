@@ -4,6 +4,7 @@
 
 mod bar;
 mod serve;
+mod watch;
 
 use anyhow::{Context, bail};
 use serde::Serialize;
@@ -436,7 +437,7 @@ fn run() -> anyhow::Result<()> {
         "show" => {
             let (id, _) = a.id_and_text("show")?;
             let desk = desk();
-            let snap = desk.snapshot(now)?;
+            let snap = desk.snapshot_light(now)?;
             let b = desk.brief(&snap, agent::resolve(&snap, id)?);
             print(json, &b, || show_brief(&b))
         }
@@ -615,12 +616,16 @@ fn run() -> anyhow::Result<()> {
         "add" => {
             let desk = desk();
             let title = a.words.join(" ");
-            let snap = desk.snapshot(now)?;
-            let after = a
-                .all("--after")
-                .iter()
-                .map(|id| agent::resolve(&snap, id).map(|c| c.uuid.clone()))
-                .collect::<anyhow::Result<Vec<_>>>()?;
+            let after_ids = a.all("--after");
+            let after = if after_ids.is_empty() {
+                Vec::new()
+            } else {
+                let snap = desk.snapshot_light(now)?;
+                after_ids
+                    .iter()
+                    .map(|id| agent::resolve(&snap, id).map(|c| c.uuid.clone()))
+                    .collect::<anyhow::Result<Vec<_>>>()?
+            };
             let new = NewTask {
                 title: title.clone(),
                 project: a.one("--project").map(String::from),
@@ -698,10 +703,17 @@ fn run() -> anyhow::Result<()> {
             // new decision's title.
             let hex =
                 |w: &str| w.len() >= 6 && w.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
-            let snap = desk.snapshot(now)?;
-            let existing = a.words.first().filter(|w| {
-                hex(w) && a.before >= 1 && (a.words.len() == 1 || agent::resolve(&snap, w).is_ok())
-            });
+            let existing = if a.before >= 1 && a.words.first().is_some_and(|w| hex(w)) {
+                let w = a.words[0].as_str();
+                if a.words.len() == 1 {
+                    Some(w)
+                } else {
+                    let snap = desk.snapshot_light(now)?;
+                    agent::resolve(&snap, w).ok().map(|_| w)
+                }
+            } else {
+                None
+            };
             let asked = match existing {
                 Some(id) => {
                     let question = a.words[1..].join(" ");
@@ -743,7 +755,7 @@ fn run() -> anyhow::Result<()> {
         }
         "lint" => {
             let desk = desk();
-            let tasks = waybill_core::load::export(&desk.cfg)?;
+            let tasks = waybill_core::load::export_lint(&desk.cfg)?;
             let mut found = waybill_core::lint::check(&tasks, &desk.cfg);
             found.extend(waybill_core::lint::closes(&tasks, now));
             if let Some(dir) = &desk.notes {
@@ -985,10 +997,13 @@ fn house_rules(
 
 fn main() {
     // `waybill lanes | head` should end quietly, not with a panic.
+    // Leave SIGPIPE alone for `waybill serve`, which ignores it.
     #[cfg(unix)]
-    // SAFETY: restoring a signal's default action before any thread starts.
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    if std::env::args().nth(1).as_deref() != Some("serve") {
+        // SAFETY: restoring a signal's default action before any thread starts.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+        }
     }
     if let Err(e) = run() {
         eprintln!("waybill: {e:#}");

@@ -15,7 +15,8 @@ use gtk::prelude::*;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 use waybill_core::clock;
 use waybill_core::model::{Card, Snapshot};
@@ -42,6 +43,7 @@ pub struct Drawer {
     world: Rc<World>,
     tx: Tx,
     wake: mpsc::Sender<()>,
+    dirty: Arc<AtomicBool>,
 }
 
 /// Opens the board on a card, as its own window.
@@ -65,6 +67,7 @@ impl Drawer {
         tx: Tx,
         world: World,
         wake: mpsc::Sender<()>,
+        dirty: Arc<AtomicBool>,
         alone: bool,
     ) -> Rc<Drawer> {
         let panel = vbox(10);
@@ -135,6 +138,7 @@ impl Drawer {
             world: Rc::new(world),
             tx,
             wake,
+            dirty,
         });
         let w = Rc::downgrade(&d);
         d.shelf.on_close(move |why| {
@@ -181,6 +185,19 @@ impl Drawer {
 
     pub fn window(&self) -> &gtk::ApplicationWindow {
         self.shelf.window()
+    }
+
+    pub fn open_flag(&self) -> Arc<AtomicBool> {
+        self.shelf.open_flag()
+    }
+
+    pub fn enable_idle_exit(
+        &self,
+        app: &gtk::Application,
+        default_timeout: Duration,
+        can_exit: impl Fn() -> bool + 'static,
+    ) {
+        self.shelf.enable_idle_exit(app, default_timeout, can_exit);
     }
 
     pub fn handle(self: &Rc<Self>, msg: Msg) {
@@ -265,7 +282,7 @@ impl Drawer {
         self.header.set_sub(&roster.tally());
         self.header
             .sub
-            .set_tooltip_text(waybill_core::lamp::send_line(&s).as_deref());
+            .set_tooltip_text(waybill_core::lamp::send_line_from(&roster).as_deref());
         let head = plan::headline(&s);
         let mut text = match &s.error {
             Some(e) => ui::esc(&format!("The task list could not be read: {e}")),
@@ -296,20 +313,10 @@ impl Drawer {
         // Then decisions: they are the ones a click here can settle.
         for c in &drawer.decisions {
             self.list.append(&self.row(&s, c));
-            let choices = self
-                .world
-                .note(c)
-                .as_deref()
-                .map(waybill_core::note::choices)
-                .unwrap_or_default();
-            let mut options = choices.options;
-            if let Some(i) = options.iter().position(|o| Some(o) == c.pick.as_ref()) {
-                let pick = options.remove(i);
-                options.insert(0, pick);
-            }
-            let why = match (&choices.why, &choices.open) {
-                (Some(w), _) if c.pick.is_some() => Some(format!("Why the pick: {w}")),
-                (_, Some(o)) => Some(format!("Left to you: {o}")),
+            let options = &c.options;
+            let why = match c.why.as_deref() {
+                Some(w) if c.pick.is_some() => Some(format!("Why the pick: {w}")),
+                Some(o) if c.left_open => Some(format!("Left to you: {o}")),
                 _ => None,
             };
             if let Some(w) = why {
@@ -441,8 +448,23 @@ impl Drawer {
     fn show(self: &Rc<Self>, anchor: Option<Anchor>) {
         let opening = self.shelf.open(anchor, |_| self.render());
         if opening == Opening::Fresh {
-            // What was read while it was closed may be minutes old.
-            let _ = self.wake.send(());
+            let was_dirty = self.dirty.swap(false, Ordering::AcqRel);
+            let snap = self.snap.borrow();
+            let now = clock::now();
+            let needs_read = was_dirty
+                || snap.now == 0
+                || snap.error.is_some()
+                || clock::Zone::Local.day(now) != clock::Zone::Local.day(snap.now)
+                || (self.world.desk.is_some()
+                    && waybill_core::claim::any_changed(
+                        &snap,
+                        &waybill_core::claim::list(),
+                        waybill_core::claim::boot_time(),
+                        now,
+                    ));
+            if needs_read {
+                let _ = self.wake.send(());
+            }
         }
     }
 

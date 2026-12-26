@@ -66,31 +66,61 @@ pub fn search(
         if project.is_some_and(|f| !in_family(proj, f)) {
             continue;
         }
-        let visits: Vec<String> = t
+        let title_lc = t.description.to_lowercase();
+        let ref_lc = t.reference.as_deref().map(str::to_lowercase);
+        let proj_lc = proj.to_lowercase();
+        let visits_lc: Vec<String> = t
             .annotations
             .iter()
             .map(|a| a.description.to_lowercase())
             .collect();
-        let note = note(&t.uuid).map(|n| n.to_lowercase());
-        let fields: [(&'static str, Vec<String>); 5] = [
-            ("title", vec![t.description.to_lowercase()]),
-            (
-                "ref",
-                t.reference.iter().map(|r| r.to_lowercase()).collect(),
-            ),
-            ("project", vec![proj.to_lowercase()]),
-            ("visit", visits),
-            ("note", note.into_iter().collect()),
-        ];
-        let has = |w: &str, texts: &[String]| texts.iter().any(|x| x.contains(w));
-        if !words.iter().all(|w| fields.iter().any(|(_, f)| has(w, f))) {
-            continue;
+
+        let (mut hit_title, mut hit_ref, mut hit_proj, mut hit_visit) =
+            (false, false, false, false);
+        let mut remaining: Vec<&str> = Vec::new();
+        for w in &words {
+            let ws = w.as_str();
+            let in_title = title_lc.contains(ws);
+            let in_ref = ref_lc.as_deref().is_some_and(|r| r.contains(ws));
+            let in_proj = proj_lc.contains(ws);
+            let in_visit = visits_lc.iter().any(|v| v.contains(ws));
+            hit_title |= in_title;
+            hit_ref |= in_ref;
+            hit_proj |= in_proj;
+            hit_visit |= in_visit;
+            if !(in_title || in_ref || in_proj || in_visit) {
+                remaining.push(ws);
+            }
         }
-        let matched = fields
-            .iter()
-            .filter(|(_, f)| words.iter().any(|w| has(w, f)))
-            .map(|(name, _)| *name)
-            .collect();
+        // Only read the note file when at least one word missed the cheap fields.
+        let hit_note = if remaining.is_empty() {
+            false
+        } else {
+            let Some(text) = note(&t.uuid) else {
+                continue;
+            };
+            let note_lc = text.to_lowercase();
+            if !remaining.iter().all(|w| note_lc.contains(w)) {
+                continue;
+            }
+            true
+        };
+        let mut matched = Vec::with_capacity(5);
+        if hit_title {
+            matched.push("title");
+        }
+        if hit_ref {
+            matched.push("ref");
+        }
+        if hit_proj {
+            matched.push("project");
+        }
+        if hit_visit {
+            matched.push("visit");
+        }
+        if hit_note {
+            matched.push("note");
+        }
         hits.push((
             t,
             Found {
@@ -168,5 +198,35 @@ mod tests {
         assert!(search(&tasks, &snap, note, &w("cart"), Some("plos"), false).len() == 1);
         assert!(search(&tasks, &snap, note, &w("cart"), Some("plo"), false).is_empty());
         assert!(search(&tasks, &snap, note, &[], None, true).is_empty());
+    }
+
+    #[test]
+    fn notes_are_read_only_when_cheap_fields_miss_a_word() {
+        let mut hit = task("hit", "Wire the cart total");
+        hit.reference = Some("checkout".into());
+        let miss = task("miss", "Roll loot tables");
+        let tasks = [hit, miss];
+        let snap = Snapshot::failed(0, crate::clock::Zone::Fixed(0), String::new());
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let note = |u: &str| {
+            calls.borrow_mut().push(u.to_string());
+            (u == "miss").then(|| "cart note".to_string())
+        };
+        let found = search(
+            &tasks,
+            &snap,
+            note,
+            &["wire".into(), "cart".into()],
+            None,
+            false,
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].uuid, "hit");
+        assert_eq!(found[0].matched, ["title"]);
+        assert_eq!(
+            *calls.borrow(),
+            ["miss"],
+            "note must not be read when title already matched every word"
+        );
     }
 }

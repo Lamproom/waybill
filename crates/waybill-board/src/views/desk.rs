@@ -2,11 +2,11 @@
 
 use super::{Tx, open};
 use crate::charts::{self, Canvas, Ring};
-use crate::shell::{Msg, World};
+use crate::shell::Msg;
 use crate::theme::{self, Rgba};
 use crate::ui::{self, chip, hbox, label, vbox};
 use gtk::prelude::*;
-use std::rc::Rc;
+use waybill_core::clock;
 use waybill_core::model::{Card, Lane, Snapshot};
 use waybill_core::plan;
 use waybill_core::say::Action;
@@ -20,11 +20,11 @@ pub struct DeskView {
     legend: gtk::Box,
     facts: gtk::Box,
     tx: Tx,
-    world: Rc<World>,
+    clocks: ui::Clocks,
 }
 
 impl DeskView {
-    pub fn new(tx: Tx, world: Rc<World>) -> DeskView {
+    pub fn new(tx: Tx) -> DeskView {
         let root = hbox(16);
         root.add_css_class("desk");
 
@@ -70,10 +70,14 @@ impl DeskView {
             legend,
             facts,
             tx,
-            world,
+            clocks: ui::Clocks::default(),
         };
         view.apply_scale();
         view
+    }
+
+    pub fn update_time(&self, now: i64) {
+        self.clocks.update(now);
     }
 
     pub fn apply_scale(&self) {
@@ -96,22 +100,23 @@ impl DeskView {
         self.headline.set_markup(&text);
 
         ui::clear(&self.list);
+        self.clocks.clear();
         let desk = plan::desk(s);
         let most = desk.most;
         let freeing = &desk.frees;
         if !freeing.is_empty() {
             self.list.append(&label("Frees the most", &["section"]));
             for c in freeing {
-                self.list.append(&row(s, c, most, &self.tx));
+                self.list.append(&row(s, c, most, &self.tx, &self.clocks));
             }
         }
         let decisions = &desk.decisions;
         if !decisions.is_empty() {
             self.list.append(&label("Decisions", &["section"]));
             for c in decisions {
-                self.list.append(&row(s, c, most, &self.tx));
-                // The options, one click each, straight from the note.
-                let options = self.world.options(c);
+                self.list.append(&row(s, c, most, &self.tx, &self.clocks));
+                // The options, one click each, parsed during load.
+                let options = &c.options;
                 if !options.is_empty() {
                     let shown: Vec<&String> = options.iter().take(4).collect();
                     let stack_opts = shown.len() > 2
@@ -150,7 +155,7 @@ impl DeskView {
         if !desk.heads_ups.is_empty() {
             self.list.append(&label("Picks to look over", &["section"]));
             for c in &desk.heads_ups {
-                self.list.append(&row(s, c, most, &self.tx));
+                self.list.append(&row(s, c, most, &self.tx, &self.clocks));
                 let block = vbox(6);
                 block.add_css_class("options");
                 for h in &c.heads_ups {
@@ -225,7 +230,7 @@ impl DeskView {
                 .append(&label("Your hands, by project", &["section"]));
         }
         for c in &desk.hands {
-            self.list.append(&row(s, c, most, &self.tx));
+            self.list.append(&row(s, c, most, &self.tx, &self.clocks));
         }
         if s.lane(Lane::Yours).is_empty() {
             self.list.append(&ui::wrapped(
@@ -304,7 +309,7 @@ impl DeskView {
     }
 }
 
-fn row(s: &Snapshot, c: &Card, most: usize, tx: &Tx) -> gtk::Button {
+fn row(s: &Snapshot, c: &Card, most: usize, tx: &Tx, clocks: &ui::Clocks) -> gtk::Button {
     let pal = theme::current();
     let line = hbox(14);
 
@@ -344,13 +349,21 @@ fn row(s: &Snapshot, c: &Card, most: usize, tx: &Tx) -> gtk::Button {
     if c.blocked {
         meta.append(&chip(&format!("waits on {}", c.waits_on.len()), "plain"));
     }
-    meta.append(&label(
+    let since = c.started.unwrap_or(c.entry);
+    let age_lbl = label(
         &match ui::age(s, c).as_str() {
             "now" => "new".to_string(),
             age => format!("open {age}"),
         },
         &["dim", "small"],
-    ));
+    );
+    clocks.watch(&age_lbl, move |now| {
+        match clock::span(now - since).as_str() {
+            "now" => "new".to_string(),
+            age => format!("open {age}"),
+        }
+    });
+    meta.append(&age_lbl);
     mid.append(&meta);
     if !c.frees.is_empty() {
         let names: Vec<&str> = c

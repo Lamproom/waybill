@@ -30,6 +30,7 @@ pub struct Detail {
     forms: Cell<u64>,
     /// Drop's reasons are open, and their keys mean something else.
     choosing: Cell<bool>,
+    clocks: ui::Clocks,
 }
 
 /// Something being typed in the pane: a prompt, the note or a new task.
@@ -56,9 +57,14 @@ impl Detail {
             form: RefCell::new(None),
             forms: Cell::new(0),
             choosing: Cell::new(false),
+            clocks: ui::Clocks::default(),
         });
         d.apply_scale();
         d
+    }
+
+    pub fn update_time(&self, now: i64) {
+        self.clocks.update(now);
     }
 
     pub fn apply_scale(&self) {
@@ -326,6 +332,7 @@ impl Detail {
 
     pub fn show(self: &Rc<Self>, s: &Snapshot, c: &Card) {
         ui::clear(&self.body);
+        self.clocks.clear();
         self.keys.borrow_mut().clear();
         self.leave();
         let note_text = self.world.note(c);
@@ -491,14 +498,15 @@ impl Detail {
         state_line.append(&label(state, &[]));
         fact("state", state_line.upcast());
         if let Some(start) = c.started.filter(|_| c.ended.is_none()) {
-            fact(
-                "started",
-                label(
-                    &format!("{} (at {})", ui::ago(s.now - start), ui::when(s, start)),
-                    &["num"],
-                )
-                .upcast(),
+            let when_text = ui::when(s, start);
+            let started_lbl = label(
+                &format!("{} (at {when_text})", ui::ago(s.now - start)),
+                &["num"],
             );
+            self.clocks.watch(&started_lbl, move |now| {
+                format!("{} (at {when_text})", ui::ago(now - start))
+            });
+            fact("started", started_lbl.upcast());
         }
         if let Some(hold) = c.hold.as_ref().filter(|_| c.ended.is_none()) {
             let (text, class) = match hold.state {
@@ -521,7 +529,11 @@ impl Detail {
                 label(&ui::when(s, end), &["num"]).upcast(),
             );
         }
-        fact("added", label(&ui::ago(s.now - c.entry), &["num"]).upcast());
+        let added_at = c.entry;
+        let added_lbl = label(&ui::ago(s.now - added_at), &["num"]);
+        self.clocks
+            .watch(&added_lbl, move |now| ui::ago(now - added_at));
+        fact("added", added_lbl.upcast());
         let short = label(c.short(), &["num", "mono"]);
         short.set_selectable(true);
         short.set_tooltip_text(Some(&c.uuid));
@@ -689,6 +701,7 @@ impl Detail {
     /// The pane as a form for a new task.
     pub fn show_new(self: &Rc<Self>, s: &Snapshot, title: &str, limit: usize) {
         ui::clear(&self.body);
+        self.clocks.clear();
         self.keys.borrow_mut().clear();
         self.leave();
         self.top(&[label("New task", &["section"])]);

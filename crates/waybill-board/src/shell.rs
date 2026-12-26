@@ -68,23 +68,6 @@ impl World {
         waybill_core::act::read_note(dir, &card.uuid)
     }
 
-    /// The choices a decision card offers, the asking agent's pick first.
-    pub fn options(&self, card: &Card) -> Vec<String> {
-        if !card.decision {
-            return vec![];
-        }
-        let mut options = self
-            .note(card)
-            .as_deref()
-            .map(waybill_core::note::options)
-            .unwrap_or_default();
-        if let Some(i) = options.iter().position(|o| Some(o) == card.pick.as_ref()) {
-            let pick = options.remove(i);
-            options.insert(0, pick);
-        }
-        options
-    }
-
     pub fn title_limit(&self) -> usize {
         self.desk.as_ref().map(|d| d.cfg.lint.title).unwrap_or(50)
     }
@@ -130,8 +113,6 @@ pub struct Shell {
     opened: RefCell<Option<String>>,
     /// When the card showing was opened.
     opened_at: Cell<Instant>,
-    /// The time of the reading the views were last drawn from.
-    drawn_at: Cell<i64>,
     world: Rc<World>,
     tx: Tx,
     /// Asks the loader to reread the list now.
@@ -236,9 +217,9 @@ impl Shell {
         stack.set_vexpand(true);
         stack.set_hhomogeneous(false);
         stack.set_vhomogeneous(false);
-        let now = NowView::new(tx.clone(), world.clone());
+        let now = NowView::new(tx.clone());
         let board = BoardView::new(tx.clone());
-        let desk = DeskView::new(tx.clone(), world.clone());
+        let desk = DeskView::new(tx.clone());
         let lines = LinesView::new(tx.clone());
         let log = LogView::new(tx.clone());
         let pulse = PulseView::new();
@@ -333,7 +314,6 @@ impl Shell {
             stale: RefCell::new([true; Tab::ALL.len()]),
             opened: RefCell::new(None),
             opened_at: Cell::new(Instant::now()),
-            drawn_at: Cell::new(0),
             world,
             tx,
             wake,
@@ -350,6 +330,18 @@ impl Shell {
         shell.connect_line();
         shell.connect_keys();
         shell.set_tab(Tab::Now);
+        if !crate::charts::STILL.load(std::sync::atomic::Ordering::Relaxed)
+            && shell.world.desk.is_some()
+        {
+            let weak = Rc::downgrade(&shell);
+            glib::timeout_add_local(Duration::from_secs(60), move || {
+                let Some(s) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                s.tick();
+                glib::ControlFlow::Continue
+            });
+        }
         shell
     }
 
@@ -603,13 +595,13 @@ impl Shell {
             Msg::Snapshot(s) => {
                 let old = self.snap.borrow().clone();
                 let s = ui::after_read(&old, *s);
-                // A reread that found nothing new redraws only for the
-                // minutes to count on.
-                let unchanged =
-                    s.now - self.drawn_at.get() < 55 && s.now >= old.now && ui::same_list(&old, &s);
+                let unchanged = ui::same_list(&old, &s);
+                let now = s.now;
                 *self.snap.borrow_mut() = Rc::new(s);
                 if !unchanged {
                     self.refresh();
+                } else if self.world.desk.is_some() {
+                    self.update_time(now);
                 }
             }
             Msg::Open(uuid) => self.open(&uuid),
@@ -688,7 +680,6 @@ impl Shell {
     /// Redraws everything that shows the snapshot.
     fn refresh(self: &Rc<Self>) {
         *self.stale.borrow_mut() = [true; Tab::ALL.len()];
-        self.drawn_at.set(self.snap.borrow().now);
         self.render_header();
         self.render(self.tab.get());
         let opened = self.opened.borrow().clone();
@@ -696,6 +687,43 @@ impl Shell {
         if let Some(uuid) = opened.filter(|u| !u.is_empty() && !self.detail.busy()) {
             self.open(&uuid);
         }
+    }
+
+    /// Lightweight 60s check: reloads only on midnight rollover or claim state
+    /// change, and otherwise updates time labels in-place.
+    fn tick(&self) {
+        let now = clock::now();
+        let s = self.snap.borrow().clone();
+        let rolled =
+            (now + s.offset).div_euclid(clock::DAY) != (s.now + s.offset).div_euclid(clock::DAY);
+        if rolled {
+            let _ = self.wake.send(());
+            return;
+        }
+        let claims = waybill_core::claim::list();
+        let boot = waybill_core::claim::boot_time();
+        if waybill_core::claim::any_changed(&s, &claims, boot, now) {
+            let _ = self.wake.send(());
+            return;
+        }
+        self.update_time(now);
+    }
+
+    fn update_time(&self, now: i64) {
+        let s = self.snap.borrow().clone();
+        let lanes = s.pulse.lanes;
+        let dropped = match lanes.dropped {
+            0 => String::new(),
+            n => format!(" · {n} dropped"),
+        };
+        let next = format!("{} done{dropped} · {}", lanes.done, ui::hm(&s, now));
+        if self.today.text().as_str() != next {
+            self.today.set_label(&next);
+        }
+        self.now.update_time(now);
+        self.board.update_time(now);
+        self.desk.update_time(now);
+        self.detail.update_time(now);
     }
 
     fn render_header(&self) {

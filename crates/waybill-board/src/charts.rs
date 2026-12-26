@@ -250,8 +250,16 @@ impl<T: 'static> Canvas<T> {
         let tick: Rc<RefCell<Option<gtk::TickCallbackId>>> = Rc::new(RefCell::new(None));
         let t = tick.clone();
         self.area.connect_map(move |a| {
-            let id = a.add_tick_callback(|a, _| {
-                a.queue_draw();
+            let last: Cell<Option<i64>> = Cell::new(None);
+            let id = a.add_tick_callback(move |a, clock| {
+                let now = clock.frame_time();
+                if last
+                    .get()
+                    .is_none_or(|prev| now.saturating_sub(prev) >= 120_000)
+                {
+                    last.set(Some(now));
+                    a.queue_draw();
+                }
                 glib::ControlFlow::Continue
             });
             if let Some(old) = t.replace(Some(id)) {

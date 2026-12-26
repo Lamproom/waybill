@@ -118,8 +118,7 @@ pub struct RosterLine {
     pub most: usize,
 }
 
-pub fn roster(s: &Snapshot) -> RosterLine {
-    let r = plan::roster(s);
+fn roster_from(r: plan::Roster) -> RosterLine {
     RosterLine {
         tally: r.tally(),
         waiting: r.waiting.iter().map(|g| g.project.clone()).collect(),
@@ -136,6 +135,10 @@ pub fn roster(s: &Snapshot) -> RosterLine {
             })
             .collect(),
     }
+}
+
+pub fn roster(s: &Snapshot) -> RosterLine {
+    roster_from(plan::roster(s))
 }
 
 /// The choices of every open decision, read from their notes by `note_of`,
@@ -172,6 +175,8 @@ pub fn screen<'a>(
         .chain(s.pulse.projects.iter().map(|p| p.name.as_str()))
         .map(|p| (p.to_string(), palette.project(p)))
         .collect();
+    let r = plan::roster(s);
+    let now = plan::now_with_roster(s, &r);
     Screen {
         wire: VERSION,
         version: 0,
@@ -194,8 +199,8 @@ pub fn screen<'a>(
         palette,
         projects,
         outcomes: outcomes(palette),
-        roster: roster(s),
-        now: plan::now(s),
+        roster: roster_from(r),
+        now,
     }
 }
 

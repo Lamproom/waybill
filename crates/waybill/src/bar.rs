@@ -31,23 +31,94 @@ pub(crate) fn signature(dirs: &[PathBuf]) -> Vec<(PathBuf, Option<SystemTime>, u
     out
 }
 
+struct Cached {
+    cfg: Config,
+    stamp: crate::watch::ConfigStamp,
+    data_dir: Option<PathBuf>,
+    notes_dir: Option<PathBuf>,
+}
+
+impl Cached {
+    fn load() -> Cached {
+        let stamp = crate::watch::config_stamp();
+        let (cfg, _) = Config::load();
+        let data_dir = waybill_core::load::data_dir(&cfg);
+        let notes_dir = waybill_core::load::notes_dir_from(&cfg, data_dir.as_deref());
+        Cached {
+            cfg,
+            stamp,
+            data_dir,
+            notes_dir,
+        }
+    }
+
+    fn reload_if_changed(&mut self) -> bool {
+        let stamp = crate::watch::config_stamp();
+        if stamp == self.stamp {
+            return false;
+        }
+        let (cfg, _) = Config::load();
+        let data_dir = waybill_core::load::data_dir(&cfg);
+        let notes_dir = waybill_core::load::notes_dir_from(&cfg, data_dir.as_deref());
+        self.cfg = cfg;
+        self.stamp = stamp;
+        self.data_dir = data_dir;
+        self.notes_dir = notes_dir;
+        true
+    }
+}
+
 /// Prints one JSON line whenever the lamp or its numbers change. Waybar
 /// keeps the process running.
 pub fn run(demo: bool) -> anyhow::Result<()> {
-    let mut last = String::new();
-    loop {
+    let mut cached = if demo {
+        let stamp = crate::watch::config_stamp();
         let (cfg, _) = Config::load();
+        Cached {
+            cfg,
+            stamp,
+            data_dir: None,
+            notes_dir: None,
+        }
+    } else {
+        Cached::load()
+    };
+    let mut last = String::new();
+    #[cfg(target_os = "linux")]
+    let mut watcher = crate::watch::DirWatch::open(
+        cached.data_dir.as_deref(),
+        cached.notes_dir.as_deref(),
+        (!demo).then(waybill_core::claim::dir).as_deref(),
+        true,
+    );
+    loop {
         let now = clock::now();
-        let (snap, dirs) = if demo {
-            (waybill_core::demo::snapshot(now, Zone::Local), vec![])
-        } else {
-            let notes = waybill_core::load::notes_dir(&cfg);
-            let snap = waybill_core::load::snapshot(&cfg, notes.as_deref(), now, Zone::Local);
-            let mut dirs: Vec<PathBuf> = waybill_core::load::data_dir(&cfg).into_iter().collect();
-            dirs.push(waybill_core::claim::dir());
-            (snap, dirs)
+        #[cfg(target_os = "linux")]
+        let snap_day = Zone::Local.day(now);
+        let (line, _next_wait, _open_decisions) = {
+            let (snap, next_wait) = if demo {
+                (waybill_core::demo::snapshot(now, Zone::Local), None)
+            } else {
+                waybill_core::load::bar_snapshot(
+                    &cached.cfg,
+                    cached.notes_dir.as_deref(),
+                    now,
+                    Zone::Local,
+                )
+            };
+            let decisions: std::collections::HashSet<String> = if demo {
+                std::collections::HashSet::new()
+            } else {
+                snap.cards
+                    .iter()
+                    .filter(|c| c.decision && c.ended.is_none())
+                    .map(|c| c.uuid.clone())
+                    .collect()
+            };
+            let line =
+                serde_json::to_string(&waybill_core::lamp::bar_line(&snap, &cached.cfg.bar))?;
+            (line, next_wait, decisions)
         };
-        let line = serde_json::to_string(&waybill_core::lamp::bar_line(&snap, &cfg.bar))?;
         if line != last {
             let mut out = std::io::stdout().lock();
             // A closed pipe means waybar is gone.
@@ -56,19 +127,107 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
             }
             last = line;
         }
-        // Reading the list can touch the database's own files, so the
-        // baseline is taken after the read.
+        #[cfg(target_os = "linux")]
+        {
+            if let Some(w) = watcher.as_ref() {
+                let claims_dir = (!demo).then(waybill_core::claim::dir);
+                let mut claim_watch = if demo {
+                    None
+                } else {
+                    Some(crate::watch::ClaimWatch::snapshot(clock::now()))
+                };
+                loop {
+                    let now = clock::now();
+                    let mut timeout = crate::watch::until_next_midnight(now, Zone::Local);
+                    if let Some(wait_at) = _next_wait {
+                        let d = Duration::from_secs((wait_at - now).max(1) as u64);
+                        timeout = timeout.min(d);
+                    }
+                    let claim_timeout = claim_watch.as_ref().and_then(|cw| cw.timeout(now));
+                    if let Some(ct) = claim_timeout {
+                        timeout = timeout.min(ct);
+                    }
+                    let (wake, resync) = w.wait(Some(timeout), |name| {
+                        name.to_str()
+                            .and_then(|n| n.strip_suffix(".md"))
+                            .is_some_and(|u| _open_decisions.contains(u))
+                    });
+                    if orphaned() {
+                        return Ok(());
+                    }
+                    match wake {
+                        crate::watch::Wake::Closed => return Ok(()),
+                        crate::watch::Wake::Changed => {
+                            let cfg_changed = if demo {
+                                let stamp = crate::watch::config_stamp();
+                                if stamp != cached.stamp {
+                                    let (cfg, _) = Config::load();
+                                    cached.cfg = cfg;
+                                    cached.stamp = stamp;
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else {
+                                cached.reload_if_changed()
+                            };
+                            if resync || cfg_changed {
+                                watcher = crate::watch::DirWatch::open(
+                                    cached.data_dir.as_deref(),
+                                    cached.notes_dir.as_deref(),
+                                    claims_dir.as_deref(),
+                                    true,
+                                );
+                            }
+                            break;
+                        }
+                        crate::watch::Wake::Timeout => {
+                            let now = clock::now();
+                            let day_rolled = Zone::Local.day(now) != snap_day
+                                || _next_wait.is_some_and(|w| now >= w);
+                            if day_rolled {
+                                break;
+                            }
+                            if let Some(cw) = claim_watch.as_mut()
+                                && cw.any_changed(now)
+                            {
+                                break;
+                            }
+                            if claim_watch.is_some() {
+                                claim_watch = Some(crate::watch::ClaimWatch::snapshot(now));
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+        }
+        // Fallback polling when inotify is unavailable or on non-Linux targets.
+        let mut dirs: Vec<PathBuf> = if demo {
+            Vec::new()
+        } else {
+            cached.data_dir.clone().into_iter().collect()
+        };
+        if !demo {
+            dirs.push(waybill_core::claim::dir());
+        }
         let seen = signature(&dirs);
         for _ in 0..30 {
             std::thread::sleep(Duration::from_secs(2));
-            // Waybar went away without closing the pipe in our face.
             if orphaned() {
                 return Ok(());
             }
-            if signature(&dirs) != seen {
-                // Let a burst of writes finish.
+            if (!demo && cached.reload_if_changed()) || signature(&dirs) != seen {
                 std::thread::sleep(Duration::from_millis(400));
                 break;
+            }
+        }
+        if demo {
+            let stamp = crate::watch::config_stamp();
+            if stamp != cached.stamp {
+                let (cfg, _) = Config::load();
+                cached.cfg = cfg;
+                cached.stamp = stamp;
             }
         }
     }

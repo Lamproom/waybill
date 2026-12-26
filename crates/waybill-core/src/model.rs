@@ -241,12 +241,81 @@ pub struct Card {
     /// On an open card of yours: checkbox progress read from its note.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks: Option<Checks>,
+    /// On an open decision: parsed options from its note, pick first.
+    /// Kept off the wire, which carries `options` in its own map.
+    #[serde(skip)]
+    pub options: Vec<String>,
 }
 
 impl Card {
     /// The first eight characters, as Taskwarrior shortens a uuid.
     pub fn short(&self) -> &str {
         self.uuid.get(..8).unwrap_or(&self.uuid)
+    }
+
+    /// Field-for-field equality ignoring `urgency` (which drifts with age).
+    pub fn same_content(&self, other: &Card) -> bool {
+        let Card {
+            uuid,
+            title,
+            project,
+            priority,
+            tags,
+            yours,
+            decision,
+            alarm,
+            blocked,
+            lane,
+            entry,
+            started,
+            ended,
+            outcome,
+            dup_of,
+            urgency: _,
+            reference,
+            has_note,
+            visits,
+            frees,
+            waits_on,
+            activity,
+            hold,
+            pick,
+            left_open,
+            flagged,
+            heads_ups,
+            why,
+            checks,
+            options,
+        } = self;
+        *uuid == other.uuid
+            && *title == other.title
+            && *project == other.project
+            && *priority == other.priority
+            && *tags == other.tags
+            && *yours == other.yours
+            && *decision == other.decision
+            && *alarm == other.alarm
+            && *blocked == other.blocked
+            && *lane == other.lane
+            && *entry == other.entry
+            && *started == other.started
+            && *ended == other.ended
+            && *outcome == other.outcome
+            && *dup_of == other.dup_of
+            && *reference == other.reference
+            && *has_note == other.has_note
+            && *visits == other.visits
+            && *frees == other.frees
+            && *waits_on == other.waits_on
+            && *activity == other.activity
+            && *hold == other.hold
+            && *pick == other.pick
+            && *left_open == other.left_open
+            && *flagged == other.flagged
+            && *heads_ups == other.heads_ups
+            && *why == other.why
+            && *checks == other.checks
+            && *options == other.options
     }
 }
 
@@ -330,6 +399,46 @@ impl Snapshot {
     pub fn card(&self, uuid: &str) -> Option<&Card> {
         self.cards.iter().find(|c| c.uuid == uuid)
     }
+
+    /// Structural equality ignoring `now` and each card's `urgency`.
+    pub fn same_content(&self, other: &Snapshot) -> bool {
+        let Snapshot {
+            now: _,
+            offset,
+            you,
+            cards,
+            lines,
+            log,
+            pulse,
+            error,
+        } = self;
+        *offset == other.offset
+            && *you == other.you
+            && *lines == other.lines
+            && *log == other.log
+            && *pulse == other.pulse
+            && *error == other.error
+            && cards.len() == other.cards.len()
+            && cards
+                .iter()
+                .zip(&other.cards)
+                .all(|(a, b)| a.same_content(b))
+    }
+
+    /// Whether every lane and the alarm list order cards identically.
+    pub fn same_order(&self, other: &Snapshot) -> bool {
+        Lane::ALL.iter().all(|&lane| {
+            self.lane(lane)
+                .into_iter()
+                .map(|c| c.uuid.as_str())
+                .eq(other.lane(lane).into_iter().map(|c| c.uuid.as_str()))
+        }) && crate::lamp::alarms(self)
+            .into_iter()
+            .map(|c| c.uuid.as_str())
+            .eq(crate::lamp::alarms(other)
+                .into_iter()
+                .map(|c| c.uuid.as_str()))
+    }
 }
 
 /// How a ruling says it took the asking agent's pick.
@@ -370,6 +479,12 @@ pub fn read_choices(snap: &mut Snapshot, read: impl Fn(&Card) -> Option<String>)
             c.left_open = ch.pick.is_none() && ch.open.is_some();
             c.why = if ch.pick.is_some() { ch.why } else { ch.open };
             c.pick = ch.pick;
+            let mut options = ch.options;
+            if let Some(i) = options.iter().position(|o| Some(o) == c.pick.as_ref()) {
+                let pick = options.remove(i);
+                options.insert(0, pick);
+            }
+            c.options = options;
         }
         if c.yours && c.ended.is_none() {
             let (mut done, mut total) = (0u16, 0u16);
@@ -506,14 +621,36 @@ fn running(c: &Card) -> bool {
 
 /// Every project with an open card, by name, with its verdict.
 pub fn glance(s: &Snapshot) -> Vec<ProjectGlance> {
-    let mut names: Vec<&str> = s
-        .cards
+    use std::collections::BTreeSet;
+    let mut names: BTreeSet<&str> = BTreeSet::new();
+    let mut heads_ups: HashMap<&str, usize> = HashMap::new();
+    for c in &s.cards {
+        if c.ended.is_none() {
+            names.insert(c.project.as_str());
+        }
+        if !c.heads_ups.is_empty() {
+            *heads_ups.entry(c.project.as_str()).or_default() += c.heads_ups.len();
+        }
+    }
+    let trusted: HashSet<&str> = s
+        .pulse
+        .projects
         .iter()
-        .filter(|c| c.ended.is_none())
-        .map(|c| c.project.as_str())
+        .filter(|x| x.trusted())
+        .map(|x| x.name.as_str())
         .collect();
-    names.sort();
-    names.dedup();
+    let group = |lane: Lane| -> HashMap<&str, Vec<&Card>> {
+        let mut by_proj: HashMap<&str, Vec<&Card>> = HashMap::new();
+        for c in s.lane(lane) {
+            by_proj.entry(c.project.as_str()).or_default().push(c);
+        }
+        by_proj
+    };
+    let ready_by = group(Lane::Ready);
+    let doing_by = group(Lane::Doing);
+    let yours_by = group(Lane::Yours);
+    let held_by = group(Lane::Held);
+    let parked_by = group(Lane::Parked);
     let freed = |cards: &[&Card]| {
         let mut all: Vec<&str> = cards
             .iter()
@@ -526,15 +663,13 @@ pub fn glance(s: &Snapshot) -> Vec<ProjectGlance> {
     names
         .into_iter()
         .map(|p| {
-            let of = |lane: Lane| -> Vec<&Card> {
-                s.lane(lane)
-                    .into_iter()
-                    .filter(|c| c.project == p)
-                    .collect()
-            };
-            let (ready, doing, yours) = (of(Lane::Ready), of(Lane::Doing), of(Lane::Yours));
+            let ready = ready_by.get(p).map(Vec::as_slice).unwrap_or(&[]);
+            let doing = doing_by.get(p).map(Vec::as_slice).unwrap_or(&[]);
+            let yours = yours_by.get(p).map(Vec::as_slice).unwrap_or(&[]);
+            let held = held_by.get(p).map_or(0, Vec::len);
+            let parked = parked_by.get(p).map_or(0, Vec::len);
             let (decisions, hands): (Vec<&Card>, Vec<&Card>) =
-                yours.iter().partition(|c| c.decision);
+                yours.iter().copied().partition(|c| c.decision);
             let free_hands: Vec<&Card> = hands.iter().filter(|c| !c.blocked).copied().collect();
             let run = doing.iter().find(|c| running(c));
             let picks: Vec<Pick> = decisions
@@ -556,7 +691,7 @@ pub fn glance(s: &Snapshot) -> Vec<ProjectGlance> {
             } else if let Some(c) = run {
                 (Verdict::Running, Some(*c), 0)
             } else if !ready.is_empty() {
-                (Verdict::Send, ready.first().copied(), freed(&ready))
+                (Verdict::Send, ready.first().copied(), freed(ready))
             } else if !decisions.is_empty() {
                 (Verdict::Call, decisions.first().copied(), freed(&decisions))
             } else if !free_hands.is_empty() {
@@ -575,8 +710,8 @@ pub fn glance(s: &Snapshot) -> Vec<ProjectGlance> {
                 doing: doing.len(),
                 decisions: decisions.len(),
                 hands: hands.len(),
-                held: of(Lane::Held).len(),
-                parked: of(Lane::Parked).len(),
+                held,
+                parked,
                 lead: lead.map(|c| c.uuid.clone()),
                 frees,
                 running: run.is_some(),
@@ -585,13 +720,8 @@ pub fn glance(s: &Snapshot) -> Vec<ProjectGlance> {
                     .map(|h| h.who.clone())
                     .filter(|w| !w.is_empty()),
                 picks,
-                heads_ups: s
-                    .cards
-                    .iter()
-                    .filter(|c| c.project == p)
-                    .map(|c| c.heads_ups.len())
-                    .sum(),
-                trusted: s.pulse.projects.iter().any(|x| x.name == p && x.trusted()),
+                heads_ups: heads_ups.get(p).copied().unwrap_or(0),
+                trusted: trusted.contains(p),
             }
         })
         .collect()
@@ -643,6 +773,44 @@ pub fn build(
     now: i64,
     zone: Zone,
 ) -> Snapshot {
+    build_mode(tasks, notes, rules, now, zone, BuildMode::Full)
+}
+
+/// Builds open and recent cards without lines, log, pulse history, or card
+/// activity sparklines (for single-task CLI commands).
+pub fn build_light(
+    tasks: &[Task],
+    notes: &HashSet<String>,
+    rules: &Rules,
+    now: i64,
+    zone: Zone,
+) -> Snapshot {
+    build_mode(tasks, notes, rules, now, zone, BuildMode::Light)
+}
+
+/// Builds open and today's closed cards plus the lane/holding counts the bar
+/// lamp needs, skipping lines, log, and the 42-day pulse history.
+pub fn build_bar(tasks: &[Task], rules: &Rules, now: i64, zone: Zone) -> Snapshot {
+    let empty = HashSet::new();
+    build_mode(tasks, &empty, rules, now, zone, BuildMode::Bar)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BuildMode {
+    Full,
+    Light,
+    Bar,
+}
+
+fn build_mode(
+    tasks: &[Task],
+    notes: &HashSet<String>,
+    rules: &Rules,
+    now: i64,
+    zone: Zone,
+    mode: BuildMode,
+) -> Snapshot {
+    let full = mode == BuildMode::Full;
     let by: HashMap<&str, &Task> = tasks.iter().map(|t| (t.uuid.as_str(), t)).collect();
     let open = |u: &str| by.get(u).is_some_and(|t| t.open());
 
@@ -693,75 +861,91 @@ pub fn build(
             Status::Completed | Status::Deleted if t.end.is_some_and(|e| e >= today_start) => {
                 Lane::Done
             }
-            Status::Completed | Status::Deleted if recent_end => Lane::Past,
+            Status::Completed | Status::Deleted if mode != BuildMode::Bar && recent_end => {
+                Lane::Past
+            }
             _ => continue,
         };
         let project = t.project.clone().unwrap_or_default();
-        let visits: Vec<Visit> = t
-            .annotations
-            .iter()
-            .map(|a| Visit {
-                at: a.entry,
-                text: a.description.clone(),
-                shas: shas(&a.description),
-            })
-            .collect();
-        for v in visits.iter().filter(|v| v.at >= now - RECENT) {
-            log.push(Event {
-                at: v.at,
-                uuid: t.uuid.clone(),
-                title: t.description.clone(),
-                project: project.clone(),
-                kind: if is_ruling(&v.text, rules.you()) {
-                    Kind::Ruling
-                } else {
-                    Kind::Visit
-                },
-                text: v.text.clone(),
-                shas: v.shas.clone(),
-                outcome: None,
-            });
-        }
+        let visits: Vec<Visit> = if mode == BuildMode::Bar {
+            Vec::new()
+        } else {
+            t.annotations
+                .iter()
+                .map(|a| Visit {
+                    at: a.entry,
+                    text: a.description.clone(),
+                    shas: if full {
+                        shas(&a.description)
+                    } else {
+                        Vec::new()
+                    },
+                })
+                .collect()
+        };
         let outcome = Outcome::of(t);
-        if let (Some(o), Some(end), true) = (outcome, t.end, recent_end) {
-            let text = match (o, t.dupof.as_deref().and_then(|u| by.get(u))) {
-                (Outcome::Duplicate, Some(other)) => other.description.clone(),
-                _ => String::new(),
-            };
-            log.push(Event {
-                at: end,
-                uuid: t.uuid.clone(),
-                title: t.description.clone(),
-                project: project.clone(),
-                kind: if o.dropped() {
-                    Kind::Dropped
-                } else {
-                    Kind::Done
-                },
-                text,
-                shas: vec![],
-                outcome: Some(o),
-            });
-        }
-        if t.entry >= now - RECENT {
-            log.push(Event {
-                at: t.entry,
-                uuid: t.uuid.clone(),
-                title: t.description.clone(),
-                project: project.clone(),
-                kind: Kind::Added,
-                text: String::new(),
-                shas: vec![],
-                outcome: None,
-            });
-        }
-        let mut activity = vec![0u16; 14];
-        for v in &visits {
-            let back = today - zone.day(v.at);
-            if (0..14).contains(&back) {
-                activity[13 - back as usize] += 1;
+        if full {
+            for v in visits.iter().filter(|v| v.at >= now - RECENT) {
+                log.push(Event {
+                    at: v.at,
+                    uuid: t.uuid.clone(),
+                    title: t.description.clone(),
+                    project: project.clone(),
+                    kind: if is_ruling(&v.text, rules.you()) {
+                        Kind::Ruling
+                    } else {
+                        Kind::Visit
+                    },
+                    text: v.text.clone(),
+                    shas: v.shas.clone(),
+                    outcome: None,
+                });
+            }
+            if let (Some(o), Some(end), true) = (outcome, t.end, recent_end) {
+                let text = match (o, t.dupof.as_deref().and_then(|u| by.get(u))) {
+                    (Outcome::Duplicate, Some(other)) => other.description.clone(),
+                    _ => String::new(),
+                };
+                log.push(Event {
+                    at: end,
+                    uuid: t.uuid.clone(),
+                    title: t.description.clone(),
+                    project: project.clone(),
+                    kind: if o.dropped() {
+                        Kind::Dropped
+                    } else {
+                        Kind::Done
+                    },
+                    text,
+                    shas: vec![],
+                    outcome: Some(o),
+                });
+            }
+            if t.entry >= now - RECENT {
+                log.push(Event {
+                    at: t.entry,
+                    uuid: t.uuid.clone(),
+                    title: t.description.clone(),
+                    project: project.clone(),
+                    kind: Kind::Added,
+                    text: String::new(),
+                    shas: vec![],
+                    outcome: None,
+                });
             }
         }
+        let activity = if full {
+            let mut activity = vec![0u16; 14];
+            for v in &visits {
+                let back = today - zone.day(v.at);
+                if (0..14).contains(&back) {
+                    activity[13 - back as usize] += 1;
+                }
+            }
+            activity
+        } else {
+            Vec::new()
+        };
         cards.push(Card {
             uuid: t.uuid.clone(),
             title: t.description.clone(),
@@ -809,19 +993,62 @@ pub fn build(
             heads_ups: Vec::new(),
             why: None,
             checks: None,
+            options: Vec::new(),
         });
     }
-    // Newest first; within one second, a close reads above its visit.
-    let closing = |k: Kind| matches!(k, Kind::Done | Kind::Dropped);
-    log.sort_by(|a, b| b.at.cmp(&a.at).then(closing(b.kind).cmp(&closing(a.kind))));
-    log.truncate(LOG_CAP);
+    let (lines, pulse) = match mode {
+        BuildMode::Full => {
+            // Newest first; within one second, a close reads above its visit.
+            let closing = |k: Kind| matches!(k, Kind::Done | Kind::Dropped);
+            log.sort_by(|a, b| b.at.cmp(&a.at).then(closing(b.kind).cmp(&closing(a.kind))));
+            log.truncate(LOG_CAP);
+            (
+                crate::lines::build(tasks, rules, now),
+                crate::pulse::build(tasks, &cards, rules, now, zone),
+            )
+        }
+        BuildMode::Light => (Vec::new(), Pulse::default()),
+        BuildMode::Bar => {
+            let mut lanes = crate::pulse::LaneCounts::default();
+            let mut held_up: HashSet<&str> = HashSet::new();
+            let mut holding = 0;
+            let mut decisions_open = 0;
+            for c in &cards {
+                match c.lane {
+                    Lane::Ready => lanes.ready += 1,
+                    Lane::Doing => lanes.doing += 1,
+                    Lane::Yours => lanes.yours += 1,
+                    Lane::Held => lanes.held += 1,
+                    Lane::Parked => lanes.parked += 1,
+                    Lane::Done if c.outcome.is_some_and(Outcome::dropped) => lanes.dropped += 1,
+                    Lane::Done => lanes.done += 1,
+                    Lane::Past => {}
+                }
+                if c.yours && c.ended.is_none() && !c.frees.is_empty() {
+                    holding += 1;
+                    held_up.extend(c.frees.iter().map(String::as_str));
+                }
+                if c.decision && c.ended.is_none() {
+                    decisions_open += 1;
+                }
+            }
+            let pulse = Pulse {
+                lanes,
+                holding,
+                held_up: held_up.len() as u32,
+                decisions_open,
+                ..Pulse::default()
+            };
+            (Vec::new(), pulse)
+        }
+    };
 
     Snapshot {
         now,
         offset: zone.offset(now),
         you: rules.you().to_string(),
-        lines: crate::lines::build(tasks, rules, now),
-        pulse: crate::pulse::build(tasks, &cards, rules, now, zone),
+        lines,
+        pulse,
         cards,
         log,
         error: None,
@@ -1151,6 +1378,60 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn glance_matches_per_project_scan_on_demo() {
+        let s = crate::demo::snapshot(NOW, Zone::Fixed(-6 * HOUR));
+        let got = glance(&s);
+        let mut names: Vec<&str> = s
+            .cards
+            .iter()
+            .filter(|c| c.ended.is_none())
+            .map(|c| c.project.as_str())
+            .collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(
+            got.iter().map(|g| g.project.as_str()).collect::<Vec<_>>(),
+            names
+        );
+        for g in &got {
+            let of = |lane: Lane| -> Vec<&Card> {
+                s.lane(lane)
+                    .into_iter()
+                    .filter(|c| c.project == g.project)
+                    .collect()
+            };
+            let (ready, doing, yours) = (of(Lane::Ready), of(Lane::Doing), of(Lane::Yours));
+            let (decisions, hands): (Vec<&Card>, Vec<&Card>) =
+                yours.iter().copied().partition(|c| c.decision);
+            assert_eq!(
+                (g.ready, g.doing, g.decisions, g.hands, g.held, g.parked),
+                (
+                    ready.len(),
+                    doing.len(),
+                    decisions.len(),
+                    hands.len(),
+                    of(Lane::Held).len(),
+                    of(Lane::Parked).len(),
+                )
+            );
+            let exp_heads: usize = s
+                .cards
+                .iter()
+                .filter(|c| c.project == g.project)
+                .map(|c| c.heads_ups.len())
+                .sum();
+            assert_eq!(g.heads_ups, exp_heads);
+            assert_eq!(
+                g.trusted,
+                s.pulse
+                    .projects
+                    .iter()
+                    .any(|x| x.name == g.project && x.trusted())
+            );
+        }
+    }
+
+    #[test]
     fn a_decision_carries_its_pick_from_the_note() {
         let mut s = build(
             &roster_world(),
@@ -1162,13 +1443,31 @@ pub(crate) mod tests {
         read_choices(&mut s, |_| {
             Some("## Options\n\n- Mapbox (pick)\n- Self-host\n\nWhy: no servers to run.\n".into())
         });
-        assert_eq!(s.card("ask").unwrap().pick.as_deref(), Some("Mapbox"));
-        assert!(!s.card("ask").unwrap().left_open);
+        let ask = s.card("ask").unwrap();
+        assert_eq!(ask.pick.as_deref(), Some("Mapbox"));
+        assert_eq!(ask.options, ["Mapbox", "Self-host"]);
+        assert!(!ask.left_open);
         read_choices(&mut s, |_| {
             Some("## Options\n\n- A\n- B\n\nOpen: taste\n".into())
         });
         let ask = s.card("ask").unwrap();
         assert_eq!((ask.pick.as_deref(), ask.left_open), (None, true));
+        assert_eq!(ask.options, ["A", "B"]);
+    }
+
+    #[test]
+    fn build_bar_keeps_lamp_and_send_counts_exact() {
+        let tasks = crate::demo::tasks(NOW, -6 * HOUR);
+        let rules = Rules::default();
+        let full = crate::demo::snapshot(NOW, Zone::Fixed(-6 * HOUR));
+        let mut bar = build_bar(&tasks, &rules, NOW, Zone::Fixed(-6 * HOUR));
+        read_choices(&mut bar, |c| Some(crate::demo::note(&c.title)));
+        assert!(bar.lines.is_empty());
+        assert!(bar.log.is_empty());
+        assert_eq!(
+            crate::lamp::bar_line(&bar, &crate::config::BarCfg::default()),
+            crate::lamp::bar_line(&full, &crate::config::BarCfg::default())
+        );
     }
 
     #[test]

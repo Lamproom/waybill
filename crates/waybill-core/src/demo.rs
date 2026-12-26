@@ -820,6 +820,13 @@ mod tests {
         assert_eq!(badges.title, "Add stock badges to search results");
         assert!(note(&lantern.title).contains("- [ ] Is the bell fair"));
         let json = serde_json::to_string(&s).unwrap();
-        assert_eq!(serde_json::from_str::<Snapshot>(&json).unwrap(), s);
+        let mut round_tripped = s.clone();
+        for c in &mut round_tripped.cards {
+            c.options.clear();
+        }
+        assert_eq!(
+            serde_json::from_str::<Snapshot>(&json).unwrap(),
+            round_tripped
+        );
     }
 }

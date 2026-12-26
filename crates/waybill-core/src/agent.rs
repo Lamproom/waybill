@@ -243,6 +243,17 @@ impl Desk {
         }
     }
 
+    /// Lightweight snapshot for single-task CLI commands: open tasks plus
+    /// the last week's closes, without lines, log, pulse history, or scanning
+    /// the notes folder.
+    pub fn snapshot_light(&self, now: i64) -> anyhow::Result<Snapshot> {
+        let snap = crate::load::snapshot_light(&self.cfg, now, self.zone);
+        match &snap.error {
+            Some(e) => bail!("{e}"),
+            None => Ok(snap),
+        }
+    }
+
     /// The user's name as visits write it: the first hands tag, capitalized.
     pub fn you(&self) -> String {
         let tag = self
@@ -290,7 +301,11 @@ impl Desk {
                 .notes
                 .as_ref()
                 .map(|d| act::note_path(d, &c.uuid).to_string_lossy().into_owned()),
-            has_note: c.has_note,
+            has_note: c.has_note
+                || self
+                    .notes
+                    .as_deref()
+                    .is_some_and(|d| act::note_path(d, &c.uuid).is_file()),
             visits: c.visits.clone(),
             frees: named(&c.frees),
             waits_on: named(&c.waits_on),
@@ -353,13 +368,20 @@ pub fn find(
     closed: bool,
     now: i64,
 ) -> anyhow::Result<Vec<crate::find::Found>> {
-    let tasks = crate::load::export(&desk.cfg)?;
-    let noted = desk
-        .notes
-        .as_deref()
-        .map(crate::load::noted)
-        .unwrap_or_default();
-    let snap = crate::model::build(
+    let tasks = if closed {
+        crate::load::export(&desk.cfg)?
+    } else {
+        crate::load::export_open(&desk.cfg)?
+    };
+    let noted = if closed {
+        desk.notes
+            .as_deref()
+            .map(crate::load::noted)
+            .unwrap_or_default()
+    } else {
+        std::collections::HashSet::new()
+    };
+    let snap = crate::model::build_light(
         &tasks,
         &noted,
         &crate::load::rules(&desk.cfg),
@@ -368,10 +390,10 @@ pub fn find(
     );
     let note = |uuid: &str| {
         let dir = desk.notes.as_deref()?;
-        noted
-            .contains(uuid)
-            .then(|| act::read_note(dir, uuid))
-            .flatten()
+        if closed && !noted.contains(uuid) {
+            return None;
+        }
+        act::read_note(dir, uuid)
     };
     Ok(crate::find::search(
         &tasks, &snap, note, words, project, closed,
@@ -402,7 +424,7 @@ pub fn go_line(project: &str, trusted: bool) -> String {
 /// `peek`) starts it under a claim.
 pub fn next(desk: &Desk, project: Option<&str>, peek: bool, now: i64) -> anyhow::Result<Next> {
     let _one = if peek { None } else { Some(desk.lock()?) };
-    let snap = desk.snapshot(now)?;
+    let snap = desk.snapshot_light(now)?;
     let mut cleared = Vec::new();
     let mut long_running = Vec::new();
     for c in snap.lane(Lane::Doing) {
@@ -491,7 +513,7 @@ pub fn next(desk: &Desk, project: Option<&str>, peek: bool, now: i64) -> anyhow:
 /// alone unless `take` says to take it over.
 pub fn start(desk: &Desk, id: &str, take: bool, now: i64) -> anyhow::Result<Brief> {
     let _one = desk.lock()?;
-    let snap = desk.snapshot(now)?;
+    let snap = desk.snapshot_light(now)?;
     let card = open_card(&snap, id)?;
     if let Some(hold) = card.hold.as_ref().filter(|h| h.state == HoldState::Held)
         && !take
@@ -517,7 +539,7 @@ pub fn start(desk: &Desk, id: &str, take: bool, now: i64) -> anyhow::Result<Brie
 /// Stops a started task and drops its claim, with a line saying why.
 pub fn stop(desk: &Desk, id: &str, why: Option<&str>, now: i64) -> anyhow::Result<Named> {
     let _one = desk.lock()?;
-    let snap = desk.snapshot(now)?;
+    let snap = desk.snapshot_light(now)?;
     let card = resolve(&snap, id)?;
     if card.lane != Lane::Doing {
         bail!("{:?} is not started", card.title);
@@ -533,7 +555,7 @@ pub fn stop(desk: &Desk, id: &str, why: Option<&str>, now: i64) -> anyhow::Resul
 /// Logs a visit and keeps the claim fresh.
 pub fn visit(desk: &Desk, id: &str, text: &str, now: i64) -> anyhow::Result<Named> {
     let _one = desk.lock()?;
-    let snap = desk.snapshot(now)?;
+    let snap = desk.snapshot_light(now)?;
     let card = resolve(&snap, id)?;
     act::annotate(&desk.cfg, &card.uuid, text)?;
     claim::touch(&card.uuid, now);
@@ -575,7 +597,7 @@ pub fn edit(
         bail!("nothing to change: give --priority, --tag, --untag, --project, --title or --ref");
     }
     let _one = desk.lock()?;
-    let snap = desk.snapshot(now)?;
+    let snap = desk.snapshot_light(now)?;
     let card = open_card(&snap, id)?;
     if !force {
         let problems: Vec<String> = changes
@@ -667,7 +689,7 @@ pub fn note(desk: &Desk, id: &str, edit: NoteEdit, now: i64) -> anyhow::Result<N
         NoteEdit::Look => None,
         _ => Some(desk.lock()?),
     };
-    let snap = desk.snapshot(now)?;
+    let snap = desk.snapshot_light(now)?;
     let card = resolve(&snap, id)?;
     let headed = |text: &str| headed(&card.title, text);
     let changed = match edit {
@@ -712,7 +734,7 @@ pub fn note(desk: &Desk, id: &str, edit: NoteEdit, now: i64) -> anyhow::Result<N
 /// Finishes a task, with an optional closing line, and says what that freed.
 pub fn done(desk: &Desk, id: &str, text: Option<&str>, now: i64) -> anyhow::Result<Closed> {
     let _one = desk.lock()?;
-    let snap = desk.snapshot(now)?;
+    let snap = desk.snapshot_light(now)?;
     let card = open_card(&snap, id)?;
     if let Some(text) = text.filter(|t| !t.trim().is_empty()) {
         act::annotate(&desk.cfg, &card.uuid, text)?;
@@ -848,7 +870,7 @@ pub fn ask_about(desk: &Desk, id: &str, ask: &Ask, now: i64) -> anyhow::Result<A
         .as_ref()
         .context("there is no notes folder to write the options in")?;
     let _one = desk.lock()?;
-    let snap = desk.snapshot(now)?;
+    let snap = desk.snapshot_light(now)?;
     let card = open_card(&snap, id)?;
     let mut changes = vec![Change::AddTag(desk.cfg.tags.decision.clone())];
     if let Some(hands) = desk.cfg.tags.hands.first() {
@@ -882,19 +904,24 @@ pub fn rule(desk: &Desk, id: &str, choice: &str, now: i64) -> anyhow::Result<Nam
         bail!("a ruling needs some words");
     }
     let _one = desk.lock()?;
-    let snap = desk.snapshot(now)?;
+    let snap = desk.snapshot_light(now)?;
     let card = open_card(&snap, id)?;
     // A stale button must not write a second ruling over the first.
     if !card.decision {
         bail!("{:?} is not waiting on a decision", card.title);
     }
+    let pick = card.pick.clone().or_else(|| {
+        let dir = desk.notes.as_ref()?;
+        let md = act::read_note(dir, &card.uuid)?;
+        crate::note::choices(&md).pick
+    });
     act::annotate(
         &desk.cfg,
         &card.uuid,
         &format!(
             "{}: {choice}{}",
             desk.you(),
-            pick_mark(card.pick.as_deref(), choice)
+            pick_mark(pick.as_deref(), choice)
         ),
     )?;
     if let Some(dir) = &desk.notes {
@@ -956,7 +983,7 @@ pub fn heads_up(
         .as_ref()
         .context("there is no notes folder to write the heads-up in")?;
     let _one = desk.lock()?;
-    let snap = desk.snapshot(now)?;
+    let snap = desk.snapshot_light(now)?;
     let card = resolve(&snap, id)?;
     let section = crate::note::heads_up_section(
         &date(desk, now),
@@ -1030,7 +1057,7 @@ fn close_heads_ups(
 /// and logged as a ruling that took the pick.
 pub fn keep(desk: &Desk, id: &str, now: i64) -> anyhow::Result<Named> {
     let _one = desk.lock()?;
-    let snap = desk.snapshot(now)?;
+    let snap = desk.snapshot_light(now)?;
     let card = resolve(&snap, id)?;
     let day = date(desk, now);
     let kept = close_heads_ups(desk, card, now, |_| Some(format!("Kept {day}.")))?;
@@ -1080,7 +1107,7 @@ pub fn overturn(desk: &Desk, id: &str, option: &str, now: i64) -> anyhow::Result
         None => (option.trim(), None),
     };
     let _one = desk.lock()?;
-    let snap = desk.snapshot(now)?;
+    let snap = desk.snapshot_light(now)?;
     let card = resolve(&snap, id)?;
     let dir = desk.notes.as_ref().context("there is no notes folder")?;
     let md = act::read_note(dir, &card.uuid).unwrap_or_default();

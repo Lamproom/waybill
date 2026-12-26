@@ -345,6 +345,22 @@ pub fn apply(snap: &mut Snapshot, claims: &[Claim], boot: Option<i64>) {
     }
 }
 
+/// Checks whether any started card's judged hold state differs from the
+/// current claims on disk and live processes.
+pub fn any_changed(snap: &Snapshot, claims: &[Claim], boot: Option<i64>, now: i64) -> bool {
+    snap.cards
+        .iter()
+        .filter(|c| c.lane == Lane::Doing)
+        .any(|card| {
+            let started = card.started.unwrap_or(now);
+            let claim = claims
+                .iter()
+                .find(|c| c.uuid == card.uuid && c.since + SLACK >= started);
+            let next = judge(started, claim.map(|c| (c, alive(c, now))), boot);
+            card.hold.as_ref() != Some(&next)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

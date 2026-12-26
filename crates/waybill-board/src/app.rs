@@ -13,7 +13,7 @@ use gtk::{gio, glib};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 use waybill_core::clock::{self, Zone};
@@ -89,10 +89,10 @@ pub fn restyle() {
     crate::theme::set_scale(bar_anchor::config::Config::load().scale.factor());
 }
 
-/// Watches a folder of the database or the notes. Their files have no
-/// names to watch for (`boot::watch_files` takes names), and another
+/// Watches a folder of the database, the notes or the claims. Their files
+/// have no names to watch for (`boot::watch_files` takes names), and another
 /// reader's files are not a change to the list.
-fn watch_folder(path: PathBuf, on_change: impl Fn() + 'static) {
+fn watch_folder(path: PathBuf, on_change: Rc<dyn Fn()>) {
     let monitor = gio::File::for_path(&path)
         .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE);
     if let Ok(m) = monitor {
@@ -109,6 +109,48 @@ fn watch_folder(path: PathBuf, on_change: impl Fn() + 'static) {
                     | gio::FileMonitorEvent::Created
                     | gio::FileMonitorEvent::Deleted
             ) {
+                on_change();
+            }
+        });
+        WATCHES.with(|w| w.borrow_mut().push(m));
+    }
+}
+
+/// Watches `claim::dir()`, or its parent until the claims folder is created.
+fn watch_claims(path: PathBuf, on_change: Rc<dyn Fn()>) {
+    if path.is_dir() {
+        watch_folder(path, on_change);
+        return;
+    }
+    let (Some(parent), Some(child)) = (path.parent(), path.file_name().map(|n| n.to_owned()))
+    else {
+        return;
+    };
+    if !parent.is_dir() {
+        return;
+    }
+    if let Ok(m) = gio::File::for_path(parent)
+        .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+    {
+        let attached = Rc::new(Cell::new(false));
+        m.connect_changed(move |_, file, other, ev| {
+            let hit = [Some(file), other]
+                .into_iter()
+                .flatten()
+                .filter_map(|f| f.basename())
+                .any(|b| b == child);
+            if hit
+                && matches!(
+                    ev,
+                    gio::FileMonitorEvent::Created
+                        | gio::FileMonitorEvent::MovedIn
+                        | gio::FileMonitorEvent::ChangesDoneHint
+                )
+            {
+                if !attached.get() && path.is_dir() {
+                    attached.set(true);
+                    watch_folder(path.clone(), on_change.clone());
+                }
                 on_change();
             }
         });
@@ -160,6 +202,14 @@ fn loader(
             Source::File(path) => std::fs::read_to_string(path)
                 .map_err(|e| e.to_string())
                 .and_then(|t| serde_json::from_str::<Snapshot>(&t).map_err(|e| e.to_string()))
+                .map(|mut snap| {
+                    if let Some(dir) = notes.as_deref() {
+                        waybill_core::model::read_choices(&mut snap, |c| {
+                            waybill_core::act::read_note(dir, &c.uuid)
+                        });
+                    }
+                    snap
+                })
                 .unwrap_or_else(|e| {
                     Snapshot::failed(now, Zone::Local, format!("{}: {e}", path.display()))
                 }),
@@ -200,9 +250,6 @@ fn loader(
 
 /// The application id, which compositors see as the window's class.
 pub const APP_ID: &str = "io.github.nathanielinman.Waybill";
-
-/// How often a board on screen rereads the list, so "held 12 min" counts.
-const REREAD: Duration = Duration::from_secs(60);
 
 fn board_socket() -> PathBuf {
     waybill_core::paths::runtime_dir().join("board.sock")
@@ -364,11 +411,8 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
         )
     } else {
         let data = waybill_core::load::data_dir(&cfg);
-        (
-            Source::Live(Box::new(cfg.clone())),
-            waybill_core::load::notes_dir(&cfg),
-            data,
-        )
+        let notes = waybill_core::load::notes_dir_from(&cfg, data.as_deref());
+        (Source::Live(Box::new(cfg.clone())), notes, data)
     };
     let size = arg(args, "--size")
         .and_then(|s| {
@@ -390,20 +434,36 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
         demo: matches!(source, Source::Demo),
     };
     let drawer = args.iter().any(|a| a == "--drawer");
-    // One drawer open at a time across the apps: another app's drawer
-    // opening closes this one. Not for a screenshot.
+    let dirty = Arc::new(AtomicBool::new(false));
     // Prime the active bar-anchor scale before widgets compute initial sizes.
     crate::theme::set_scale(bar_anchor::config::Config::load().scale.factor());
-    let drawers = (drawer && shot.is_none())
-        .then(|| boot::join_drawers("waybill", &tx, || Msg::OtherDrawerOpened))
-        .flatten();
-    let face = if drawer {
-        let d = crate::drawer::Drawer::new(app, tx.clone(), world, wake.clone(), shot.is_some());
+    // One drawer open at a time across the apps: another app's drawer
+    // opening closes this one. Not for a screenshot.
+    let (face, drawers, open_flag) = if drawer {
+        let d = crate::drawer::Drawer::new(
+            app,
+            tx.clone(),
+            world,
+            wake.clone(),
+            dirty.clone(),
+            shot.is_some(),
+        );
         install_look(d.window());
+        let open_flag = d.open_flag();
+        let drawers = (shot.is_none())
+            .then(|| {
+                boot::join_drawers_when("waybill", open_flag.clone(), &tx, || {
+                    Msg::OtherDrawerOpened
+                })
+            })
+            .flatten();
+        if shot.is_none() {
+            d.enable_idle_exit(app, Duration::from_secs(600), || true);
+        }
         // A logout or an upgrade gives the mouse binds back first.
         let (dd, a) = (d.clone(), app.clone());
         boot::on_terminate(move || dd.quit(&a));
-        Face::Drawer(d)
+        (Face::Drawer(d), drawers, Some(open_flag))
     } else {
         let shell = Shell::new(app, tx.clone(), world, wake.clone(), size);
         shell.window.add_css_class("board-window");
@@ -426,7 +486,7 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
             }
             None => {}
         }
-        Face::Board(shell)
+        (Face::Board(shell), None, None)
     };
     if let Some(server) = server {
         serve(server, tx.clone());
@@ -435,14 +495,28 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
     let quiet = Arc::new(AtomicI64::new(0));
     let mut config_watch = vec![];
     if shot.is_none() {
-        // The database and the notes beside it.
-        for dir in data.into_iter().chain(notes.clone()) {
-            let (wake, quiet) = (wake.clone(), quiet.clone());
-            watch_folder(dir, move || {
-                if millis() > quiet.load(Ordering::Relaxed) {
-                    let _ = wake.send(());
+        let on_change: Rc<dyn Fn()> = {
+            let (wake, quiet, dirty, open_flag) =
+                (wake.clone(), quiet.clone(), dirty.clone(), open_flag);
+            Rc::new(move || {
+                if millis() <= quiet.load(Ordering::Relaxed) {
+                    return;
                 }
-            });
+                if let Some(open) = &open_flag
+                    && !open.load(Ordering::Acquire)
+                {
+                    dirty.store(true, Ordering::Release);
+                    return;
+                }
+                let _ = wake.send(());
+            })
+        };
+        // The database, the notes beside it, and the active claims folder.
+        for dir in data.into_iter().chain(notes.clone()) {
+            watch_folder(dir, on_change.clone());
+        }
+        if matches!(source, Source::Live(_)) {
+            watch_claims(waybill_core::claim::dir(), on_change);
         }
         let tx = tx.clone();
         let watched = [waybill_core::paths::config_file()]
@@ -454,12 +528,12 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
         });
     }
     let loader_tx = tx.clone();
-    // The drawer asks for a reading while it is open; nothing else needs one.
-    let every = (!drawer).then_some(REREAD);
+    // Both board and drawer reload only when watched files change, a claim
+    // flips state, an action completes, or the drawer opens fresh.
     std::thread::spawn(move || {
         // Held so the channel stays open for as long as the loader runs.
         let _wake = wake;
-        loader(source, notes, loader_tx, woken, quiet, every)
+        loader(source, notes, loader_tx, woken, quiet, None)
     });
 
     let open = arg(args, "--open");

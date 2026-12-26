@@ -438,6 +438,11 @@ fn send_to_hero(m: &SendMove) -> Hero {
 
 /// Builds the zero-thought `Now` plan from a snapshot.
 pub fn now(s: &Snapshot) -> NowPlan {
+    now_with_roster(s, &roster(s))
+}
+
+/// Builds the zero-thought `Now` plan reusing an already-computed roster.
+pub fn now_with_roster(s: &Snapshot, roster: &Roster) -> NowPlan {
     let alarms: Vec<String> = crate::lamp::alarms(s)
         .into_iter()
         .map(|c| c.uuid.clone())
@@ -495,9 +500,9 @@ pub fn now(s: &Snapshot) -> NowPlan {
         .collect();
 
     let ready_cards = s.lane(Lane::Ready);
-    let send: Vec<SendMove> = roster(s)
+    let send: Vec<SendMove> = roster
         .rows
-        .into_iter()
+        .iter()
         .filter(|g| g.verdict == Verdict::Send)
         .map(|g| {
             let cars = ready_cards
@@ -511,8 +516,8 @@ pub fn now(s: &Snapshot) -> NowPlan {
                 .collect();
             SendMove {
                 go: crate::agent::go_line(&g.project, g.trusted),
-                project: g.project,
-                lead: g.lead,
+                project: g.project.clone(),
+                lead: g.lead.clone(),
                 ready: g.ready,
                 yours: g.decisions + g.hands,
                 held: g.held,

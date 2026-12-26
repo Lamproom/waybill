@@ -5,12 +5,13 @@
 use super::board::{keyed_small, send};
 use super::{Tx, open};
 use crate::charts::{self, Canvas, FreightCars, MiniRail};
-use crate::shell::{Msg, World};
+use crate::shell::Msg;
 use crate::theme::{self, Rgba};
 use crate::ui::{self, chip, hbox, label, vbox};
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use waybill_core::clock;
 use waybill_core::model::{Card, Snapshot};
 use waybill_core::plan::{self, Hero, NowPlan, QuickItem};
 use waybill_core::say::Action;
@@ -35,7 +36,8 @@ pub struct NowView {
     plays: RefCell<Vec<Box<dyn Fn()>>>,
     hero_plays: RefCell<Vec<Box<dyn Fn()>>>,
     tx: Tx,
-    world: Rc<World>,
+    clocks: ui::Clocks,
+    hero_clocks: ui::Clocks,
 }
 
 fn hero_key(h: &Hero) -> String {
@@ -62,7 +64,7 @@ fn pip(shape: &str, color: &str) -> gtk::Label {
 }
 
 impl NowView {
-    pub fn new(tx: Tx, world: Rc<World>) -> Rc<NowView> {
+    pub fn new(tx: Tx) -> Rc<NowView> {
         let body = vbox(12);
         body.add_css_class("now-page");
         body.set_halign(gtk::Align::Center);
@@ -105,10 +107,16 @@ impl NowView {
             plays: RefCell::new(Vec::new()),
             hero_plays: RefCell::new(Vec::new()),
             tx,
-            world,
+            clocks: ui::Clocks::default(),
+            hero_clocks: ui::Clocks::default(),
         });
         view.apply_scale();
         view
+    }
+
+    pub fn update_time(&self, now: i64) {
+        self.clocks.update(now);
+        self.hero_clocks.update(now);
     }
 
     pub fn apply_scale(&self) {
@@ -126,6 +134,7 @@ impl NowView {
         *self.snap.borrow_mut() = s.clone();
         *self.plan.borrow_mut() = p.clone();
         self.plays.borrow_mut().clear();
+        self.clocks.clear();
 
         self.render_room(s, &p);
         self.render_hero();
@@ -310,6 +319,7 @@ impl NowView {
         ui::clear(&self.hero_box);
         ui::clear(&self.stale_box);
         self.hero_plays.borrow_mut().clear();
+        self.hero_clocks.clear();
 
         let s = self.snap.borrow().clone();
         let p = self.plan.borrow().clone();
@@ -539,6 +549,35 @@ impl NowView {
             let mt = label(&meta_text, &["dim", "small"]);
             mt.set_ellipsize(gtk::pango::EllipsizeMode::End);
             mt.set_tooltip_text(Some(&meta_text));
+            if let Some(c) = meta_card {
+                match &hero {
+                    Hero::Alarm { .. } => {
+                        let entry = c.entry;
+                        self.hero_clocks.watch(&mt, move |now| {
+                            format!("opened {} · red lamp active", ui::ago(now - entry))
+                        });
+                    }
+                    Hero::Resume { .. } => {
+                        let since = c.started.unwrap_or(c.entry);
+                        self.hero_clocks.watch(&mt, move |now| {
+                            format!("started {} ago", clock::span(now - since))
+                        });
+                    }
+                    Hero::Hands { .. } => {
+                        let since = c.started.unwrap_or(c.entry);
+                        let checks = c.checks;
+                        self.hero_clocks.watch(&mt, move |now| {
+                            let mut parts = Vec::new();
+                            if let Some(ch) = checks {
+                                parts.push(format!("{}/{} note checks done", ch.done, ch.total));
+                            }
+                            parts.push(format!("open {}", clock::span(now - since)));
+                            parts.join(" · ")
+                        });
+                    }
+                    _ => {}
+                }
+            }
             meta.append(&mt);
         }
         left.append(&meta);
@@ -682,7 +721,11 @@ impl NowView {
             title.set_ellipsize(gtk::pango::EllipsizeMode::End);
             title.set_hexpand(true);
             r.append(&title);
-            r.append(&label(&ui::age(s, c), &["num", "go", "small"]));
+            let since = c.started.unwrap_or(c.entry);
+            let age_lbl = label(&ui::age(s, c), &["num", "go", "small"]);
+            self.clocks
+                .watch(&age_lbl, move |now| clock::span(now - since));
+            r.append(&age_lbl);
             let btn = ui::row_button(&r, &["row", "slim"]);
             let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
             btn.connect_clicked(move |_| open(&tx, &uuid));
@@ -852,7 +895,7 @@ impl NowView {
         } else if let Some(call_id) = p.open_calls.first()
             && let Some(c) = s.card(call_id)
         {
-            let opts = self.world.options(c);
+            let opts = &c.options;
             well.append(&ui::wrapped(&c.title, &["small", "bright"], 2));
             for opt in opts.iter().take(2) {
                 let b = gtk::Button::with_label(opt);
@@ -1095,10 +1138,12 @@ impl NowView {
         if let Some(pri) = ui::priority(c.priority) {
             meta.append(&pri);
         }
-        meta.append(&label(
-            &format!("open {}", ui::age(s, c)),
-            &["dim", "small"],
-        ));
+        let since = c.started.unwrap_or(c.entry);
+        let age_lbl = label(&format!("open {}", ui::age(s, c)), &["dim", "small"]);
+        self.clocks.watch(&age_lbl, move |now| {
+            format!("open {}", clock::span(now - since))
+        });
+        meta.append(&age_lbl);
         title_box.append(&meta);
         let click = gtk::GestureClick::new();
         let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
@@ -1214,7 +1259,11 @@ impl NowView {
                 &["lamp", cls],
             ));
             inner.append(&label(&c.project, &["bright", "small"]));
-            inner.append(&label(&ui::age(s, c), &["num", "small", cls]));
+            let since = c.started.unwrap_or(c.entry);
+            let age_lbl = label(&ui::age(s, c), &["num", "small", cls]);
+            self.clocks
+                .watch(&age_lbl, move |now| clock::span(now - since));
+            inner.append(&age_lbl);
             let b = ui::row_button(&inner, &["tick-pill"]);
             if run.stale && !run.person {
                 b.add_css_class("stale");

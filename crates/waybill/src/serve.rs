@@ -9,7 +9,7 @@ use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use serde::Deserialize;
 use serde_json::json;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
@@ -146,25 +146,53 @@ pub fn pair_link(url: &str, token: &str) -> String {
     format!("waybill://pair?url={}&token={token}", pct(url))
 }
 
+/// Response body, borrowed from a shared `Arc<String>` for cached screens.
+enum Body {
+    Owned(String),
+    Shared(Arc<String>),
+}
+
+impl Body {
+    fn as_str(&self) -> &str {
+        match self {
+            Body::Owned(s) => s,
+            Body::Shared(s) => s,
+        }
+    }
+}
+
+struct CachedConfig {
+    cfg: Config,
+    stamp: crate::watch::ConfigStamp,
+    data_dir: Option<PathBuf>,
+    notes_dir: Option<PathBuf>,
+}
+
+struct Answered {
+    in_flight: HashSet<String>,
+    done: VecDeque<(String, (u16, String))>,
+}
+
 /// One reading of the list, ready to send.
 struct Current {
     version: u64,
+    hour: i64,
+    palette: Palette,
+    options: BTreeMap<String, Vec<String>>,
     snap: Arc<Snapshot>,
     screen: Arc<String>,
     glance: Arc<String>,
-    /// The screen as it was last sent, without its version, to tell a real
-    /// change from a reread that found nothing new.
-    plain: String,
 }
 
 struct Server {
     demo: bool,
-    /// The last config that loaded. One that does not (a save halfway
-    /// through an edit) changes nothing: its defaults name another list.
-    config: Mutex<Config>,
+    /// The last config that loaded, plus cached data/notes directories so
+    /// refreshes and card reads never re-run `task _get`.
+    config: Mutex<CachedConfig>,
     /// What the last requests that changed something were answered, by the
-    /// id the phone gave them.
-    answered: Mutex<VecDeque<(String, (u16, String))>>,
+    /// id the phone gave them, plus ids currently running.
+    answered: Mutex<Answered>,
+    answered_changed: Condvar,
     current: Mutex<Current>,
     changed: Condvar,
     /// One reread at a time.
@@ -172,35 +200,106 @@ struct Server {
 }
 
 impl Server {
-    fn config(&self) -> Config {
-        let (cfg, problem) = Config::load();
+    fn config(&self) -> (Config, Option<PathBuf>, Option<PathBuf>) {
+        let stamp = crate::watch::config_stamp();
         let mut last = self.config.lock().unwrap_or_else(|e| e.into_inner());
-        match problem {
-            None => *last = cfg,
-            Some(p) => eprintln!("waybill serve: kept the config it had: {p}"),
+        if stamp == last.stamp {
+            return (
+                last.cfg.clone(),
+                last.data_dir.clone(),
+                last.notes_dir.clone(),
+            );
         }
-        last.clone()
+        let (cfg, problem) = Config::load();
+        match problem {
+            None => {
+                let data_dir = if self.demo {
+                    None
+                } else {
+                    waybill_core::load::data_dir(&cfg)
+                };
+                let notes_dir = if self.demo {
+                    None
+                } else {
+                    waybill_core::load::notes_dir_from(&cfg, data_dir.as_deref())
+                };
+                last.cfg = cfg;
+                last.stamp = stamp;
+                last.data_dir = data_dir;
+                last.notes_dir = notes_dir;
+            }
+            Some(p) => {
+                last.stamp = stamp;
+                eprintln!("waybill serve: kept the config it had: {p}");
+            }
+        }
+        (
+            last.cfg.clone(),
+            last.data_dir.clone(),
+            last.notes_dir.clone(),
+        )
     }
 
-    /// Runs `act` once for each request id. A phone that lost the answer
-    /// sends the request again, and is told what happened the first time.
+    /// Runs `act` once for each request id. Releases the lock while `act`
+    /// executes so unrelated requests proceed concurrently; a retry with the
+    /// same id waits until the first attempt finishes.
     fn once(&self, id: Option<&str>, act: impl FnOnce() -> (u16, String)) -> (u16, String) {
         let Some(id) = id.filter(|i| !i.is_empty() && i.len() <= 64) else {
             return act();
         };
-        // Held while it runs, so a retry that overtakes it waits.
-        let mut answered = self.answered.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, answer)) = answered.iter().find(|(i, _)| i == id) {
-            return answer.clone();
+        struct FlightGuard<'a> {
+            server: &'a Server,
+            id: String,
+            active: bool,
         }
-        let answer = act();
-        // Only what went through is remembered: a failure may be retried.
-        if answer.0 == 200 {
-            answered.push_back((id.to_string(), answer.clone()));
-            if answered.len() > ANSWERED {
-                answered.pop_front();
+        impl Drop for FlightGuard<'_> {
+            fn drop(&mut self) {
+                if self.active {
+                    let mut st = self
+                        .server
+                        .answered
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    st.in_flight.remove(&self.id);
+                    drop(st);
+                    self.server.answered_changed.notify_all();
+                }
             }
         }
+        let mut st = self.answered.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some((_, answer)) = st.done.iter().find(|(i, _)| i == id) {
+                return answer.clone();
+            }
+            if st.in_flight.contains(id) {
+                st = self
+                    .answered_changed
+                    .wait(st)
+                    .unwrap_or_else(|e| e.into_inner());
+                continue;
+            }
+            st.in_flight.insert(id.to_string());
+            break;
+        }
+        drop(st);
+        let mut guard = FlightGuard {
+            server: self,
+            id: id.to_string(),
+            active: true,
+        };
+        let answer = act();
+        let mut st = self.answered.lock().unwrap_or_else(|e| e.into_inner());
+        st.in_flight.remove(id);
+        guard.active = false;
+        // Only what went through is remembered: a failure may be retried.
+        if answer.0 == 200 {
+            st.done.push_back((id.to_string(), answer.clone()));
+            if st.done.len() > ANSWERED {
+                st.done.pop_front();
+            }
+        }
+        drop(st);
+        self.answered_changed.notify_all();
         answer
     }
 
@@ -208,8 +307,10 @@ impl Server {
         if self.demo {
             return Some(waybill_core::demo::note(&c.title));
         }
-        let cfg = self.config();
-        let dir = waybill_core::load::notes_dir(&cfg)?;
+        let dir = {
+            let cached = self.config.lock().unwrap_or_else(|e| e.into_inner());
+            cached.notes_dir.clone()?
+        };
         waybill_core::act::read_note(&dir, &c.uuid)
     }
 
@@ -217,34 +318,47 @@ impl Server {
     /// waiting.
     fn refresh(&self) -> anyhow::Result<()> {
         let _one = self.reading.lock().unwrap_or_else(|e| e.into_inner());
-        let cfg = self.config();
+        let (cfg, _data, notes) = self.config();
         let now = clock::now();
+        let hour = now.div_euclid(clock::HOUR);
         let snap = if self.demo {
             waybill_core::demo::snapshot(now, Zone::Local)
         } else {
-            let notes = waybill_core::load::notes_dir(&cfg);
             waybill_core::load::snapshot(&cfg, notes.as_deref(), now, Zone::Local)
         };
         let palette = Palette::from_config(&cfg);
-        let options = wire::options(&snap, |c| self.note(c));
+        let options: BTreeMap<String, Vec<String>> = snap
+            .cards
+            .iter()
+            .filter(|c| c.decision && c.ended.is_none())
+            .map(|c| (c.uuid.clone(), c.options.clone()))
+            .collect();
+        let version = {
+            let cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
+            if same_screen(&cur, &snap, &palette, &options, hour) {
+                return Ok(());
+            }
+            // Versions start from the clock, so a phone's number from before a
+            // restart is never taken for one of this run's.
+            (cur.version + 1).max(now.max(0) as u64)
+        };
         let mut screen = wire::screen(&snap, &palette, options.clone(), self.demo);
-        let plain = plain(&screen, now)?;
-        let mut cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
-        if plain == cur.plain {
-            return Ok(());
-        }
-        // Versions start from the clock, so a phone's number from before a
-        // restart is never taken for one of this run's.
-        let version = (cur.version + 1).max(now.max(0) as u64);
         screen.version = version;
         let mut glance = wire::glance(&snap, &options);
         glance.version = version;
+        let screen_json = Arc::new(serde_json::to_string(&screen)?);
+        let glance_json = Arc::new(serde_json::to_string(&glance)?);
+        drop(screen);
+        drop(glance);
+        let mut cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
         *cur = Current {
             version,
-            screen: Arc::new(serde_json::to_string(&screen)?),
-            glance: Arc::new(serde_json::to_string(&glance)?),
-            plain,
-            snap: Arc::new(snap.clone()),
+            hour,
+            palette,
+            options,
+            snap: Arc::new(snap),
+            screen: screen_json,
+            glance: glance_json,
         };
         drop(cur);
         self.changed.notify_all();
@@ -280,29 +394,30 @@ impl Server {
         if self.demo {
             bail!("The demo list cannot be changed.");
         }
-        Ok(Desk::open(self.config()))
+        let (cfg, _data, notes) = self.config();
+        Ok(Desk {
+            cfg,
+            notes,
+            zone: Zone::Local,
+        })
     }
 }
 
-/// The screen as text, to tell a real change from a reread that found
-/// nothing new. The time it was read at is left out (the phone counts "held
-/// 12 min" on its own clock), and so is urgency, which grows with a task's
-/// age; the order it puts the cards in is there. The hour stays, so the
-/// Log's week does not fall behind.
-fn plain(screen: &wire::Screen, now: i64) -> anyhow::Result<String> {
-    let mut v = serde_json::to_value(screen)?;
-    if let Some(s) = v.get_mut("snapshot").and_then(|s| s.as_object_mut()) {
-        s.insert("now".into(), (now / clock::HOUR).into());
-        for c in s
-            .get_mut("cards")
-            .and_then(|c| c.as_array_mut())
-            .into_iter()
-            .flatten()
-        {
-            c["urgency"] = 0.into();
-        }
-    }
-    Ok(v.to_string())
+/// Structural comparison of what the phone screen renders, ignoring `version`,
+/// urgency drift (as long as card ordering stays the same), and `now` within
+/// the same hour (the Log's week only rolls over on the hour).
+fn same_screen(
+    cur: &Current,
+    snap: &Snapshot,
+    palette: &Palette,
+    options: &BTreeMap<String, Vec<String>>,
+    hour: i64,
+) -> bool {
+    cur.hour == hour
+        && cur.palette == *palette
+        && cur.options == *options
+        && cur.snap.same_content(snap)
+        && cur.snap.same_order(snap)
 }
 
 /// A stream that gives up at a set time, however slowly its bytes come.
@@ -447,17 +562,18 @@ struct Add {
     id: Option<String>,
 }
 
-fn route(server: &Server, req: &Request) -> (u16, String) {
+fn route(server: &Server, req: &Request) -> (u16, Body) {
     let bearer = req
         .auth
         .as_deref()
         .and_then(|a| a.strip_prefix("Bearer "))
         .unwrap_or("");
     if !current_token().is_some_and(|t| same(bearer.trim(), &t)) {
-        return error(
+        let (s, b) = error(
             401,
             "This phone is not paired. Run waybill pair on the desk.",
         );
+        return (s, Body::Owned(b));
     }
     let path = req.path.trim_end_matches('/');
     match (req.method.as_str(), path) {
@@ -465,24 +581,24 @@ fn route(server: &Server, req: &Request) -> (u16, String) {
             let (snap, version) = server.snap();
             (
                 200,
-                json!({
-                    "wire": wire::VERSION,
-                    "version": version,
-                    "you": snap.you,
-                    "read_only": server.demo,
-                })
-                .to_string(),
+                Body::Owned(
+                    json!({
+                        "wire": wire::VERSION,
+                        "version": version,
+                        "you": snap.you,
+                        "read_only": server.demo,
+                    })
+                    .to_string(),
+                ),
             )
         }
         ("GET", "/v1/screen") => (
             200,
-            server
-                .screen_after(query_u64(&req.query, "after"))
-                .to_string(),
+            Body::Shared(server.screen_after(query_u64(&req.query, "after"))),
         ),
         ("GET", "/v1/glance") => {
             let cur = server.current.lock().unwrap_or_else(|e| e.into_inner());
-            (200, cur.glance.to_string())
+            (200, Body::Shared(cur.glance.clone()))
         }
         ("GET", p) if p.starts_with("/v1/card/") => {
             let id = &p["/v1/card/".len()..];
@@ -491,20 +607,35 @@ fn route(server: &Server, req: &Request) -> (u16, String) {
                 Some(c) => {
                     let note = server.note(c);
                     let page = wire::page(c, note.as_deref());
-                    (200, serde_json::to_string(&page).unwrap_or_default())
+                    (
+                        200,
+                        Body::Owned(serde_json::to_string(&page).unwrap_or_default()),
+                    )
                 }
-                None => error(404, "That card is not on the list any more."),
+                None => {
+                    let (s, b) = error(404, "That card is not on the list any more.");
+                    (s, Body::Owned(b))
+                }
             }
         }
-        ("POST", "/v1/say") => match serde_json::from_slice::<Say>(&req.body) {
-            Ok(s) => server.once(s.id.clone().as_deref(), || say_it(server, s)),
-            Err(e) => error(400, &format!("A say is {{\"text\", \"card\"}}: {e}")),
-        },
-        ("POST", "/v1/add") => match serde_json::from_slice::<Add>(&req.body) {
-            Ok(a) => server.once(a.id.clone().as_deref(), || add(server, a)),
-            Err(e) => error(400, &format!("An add needs a title: {e}")),
-        },
-        _ => error(404, "Nothing lives there."),
+        ("POST", "/v1/say") => {
+            let (s, b) = match serde_json::from_slice::<Say>(&req.body) {
+                Ok(s) => server.once(s.id.clone().as_deref(), || say_it(server, s)),
+                Err(e) => error(400, &format!("A say is {{\"text\", \"card\"}}: {e}")),
+            };
+            (s, Body::Owned(b))
+        }
+        ("POST", "/v1/add") => {
+            let (s, b) = match serde_json::from_slice::<Add>(&req.body) {
+                Ok(a) => server.once(a.id.clone().as_deref(), || add(server, a)),
+                Err(e) => error(400, &format!("An add needs a title: {e}")),
+            };
+            (s, Body::Owned(b))
+        }
+        _ => {
+            let (s, b) = error(404, "Nothing lives there.");
+            (s, Body::Owned(b))
+        }
     }
 }
 
@@ -626,7 +757,7 @@ fn handle(server: &Server, tcp: TcpStream, tls: Option<Arc<rustls::ServerConfig>
         _ => return,
     };
     let (status, body) = route(server, &req);
-    let _ = respond(&mut stream, status, &body);
+    let _ = respond(&mut stream, status, body.as_str());
     eprintln!(
         "{peer} {} {} {status}",
         shown(&req.method),
@@ -641,15 +772,20 @@ fn shown(s: &str) -> String {
     format!("{}{dots}", short.escape_default())
 }
 
-/// What the task database, the notes and the claims look like on disk.
-fn watched(cfg: &Config) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = waybill_core::load::data_dir(cfg).into_iter().collect();
-    dirs.extend(waybill_core::load::notes_dir(cfg));
-    dirs.push(waybill_core::claim::dir());
-    dirs
+/// Ignore SIGPIPE so a phone dropping its socket mid-response returns
+/// `BrokenPipe` instead of killing `waybill serve`.
+#[cfg(unix)]
+fn ignore_sigpipe() {
+    // SAFETY: setting SIG_IGN before threads start prevents socket write crashes.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
 }
 
 pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
+    #[cfg(unix)]
+    ignore_sigpipe();
+    let stamp = crate::watch::config_stamp();
     let (cfg, problem) = Config::load();
     if let Some(p) = problem.filter(|_| !demo) {
         // Its defaults would drop the address and the certificate, and name
@@ -661,16 +797,37 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
     }
     let tls = tls_config(&cfg)?;
     let listen = listen.unwrap_or(&cfg.serve.listen).to_string();
+    let data_dir = if demo {
+        None
+    } else {
+        waybill_core::load::data_dir(&cfg)
+    };
+    let notes_dir = if demo {
+        None
+    } else {
+        waybill_core::load::notes_dir_from(&cfg, data_dir.as_deref())
+    };
     let server = Arc::new(Server {
         demo,
-        config: Mutex::new(cfg.clone()),
-        answered: Mutex::new(VecDeque::new()),
+        config: Mutex::new(CachedConfig {
+            cfg: cfg.clone(),
+            stamp,
+            data_dir,
+            notes_dir,
+        }),
+        answered: Mutex::new(Answered {
+            in_flight: HashSet::new(),
+            done: VecDeque::new(),
+        }),
+        answered_changed: Condvar::new(),
         current: Mutex::new(Current {
             version: 0,
+            hour: -1,
+            palette: Palette::default(),
+            options: BTreeMap::new(),
             snap: Arc::new(Snapshot::default()),
             screen: Arc::new(String::new()),
             glance: Arc::new(String::new()),
-            plain: String::new(),
         }),
         changed: Condvar::new(),
         reading: Mutex::new(()),
@@ -686,15 +843,87 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
         if demo { ", the demo list" } else { "" },
     );
 
-    // Reread when the database, a note or a claim changes, and every minute
-    // so that times keep counting.
+    // Reread when the database, a note or a claim changes, on the hour (for
+    // the Log's week), or when an active claim's process exits.
     let watcher = server.clone();
     std::thread::spawn(move || {
+        #[cfg(target_os = "linux")]
+        {
+            let claims_dir = (!watcher.demo).then(waybill_core::claim::dir);
+            let (_, data, notes) = watcher.config();
+            let mut dw = crate::watch::DirWatch::open(
+                data.as_deref(),
+                notes.as_deref(),
+                claims_dir.as_deref(),
+                false,
+            );
+            if dw.is_some() {
+                loop {
+                    let mut claim_watch = if watcher.demo {
+                        None
+                    } else {
+                        Some(crate::watch::ClaimWatch::snapshot(clock::now()))
+                    };
+                    let start_hour = clock::now().div_euclid(clock::HOUR);
+                    loop {
+                        let now = clock::now();
+                        let mut timeout = crate::watch::until_next_hour(now);
+                        if let Some(ct) = claim_watch.as_ref().and_then(|cw| cw.timeout(now)) {
+                            timeout = timeout.min(ct);
+                        }
+                        let Some(w) = dw.as_ref() else { break };
+                        let (wake, resync) = w.wait(Some(timeout), |name| {
+                            name.to_str().is_some_and(|n| n.ends_with(".md"))
+                        });
+                        match wake {
+                            crate::watch::Wake::Closed => return,
+                            crate::watch::Wake::Changed => {
+                                let (_, data, notes) = watcher.config();
+                                if resync {
+                                    dw = crate::watch::DirWatch::open(
+                                        data.as_deref(),
+                                        notes.as_deref(),
+                                        claims_dir.as_deref(),
+                                        false,
+                                    );
+                                }
+                                break;
+                            }
+                            crate::watch::Wake::Timeout => {
+                                let now = clock::now();
+                                if now.div_euclid(clock::HOUR) != start_hour {
+                                    break;
+                                }
+                                if let Some(cw) = claim_watch.as_mut()
+                                    && cw.any_changed(now)
+                                {
+                                    break;
+                                }
+                                if claim_watch.is_some() {
+                                    claim_watch = Some(crate::watch::ClaimWatch::snapshot(now));
+                                }
+                            }
+                        }
+                    }
+                    if let Err(e) = watcher.refresh() {
+                        eprintln!("waybill serve: could not reread the list: {e:#}");
+                    }
+                    if dw.is_none() {
+                        break;
+                    }
+                }
+            }
+        }
+        // Fallback polling when inotify is unavailable or on non-Linux targets.
         loop {
             let dirs = if watcher.demo {
                 Vec::new()
             } else {
-                watched(&watcher.config())
+                let (_, data, notes) = watcher.config();
+                let mut dirs: Vec<PathBuf> = data.into_iter().collect();
+                dirs.extend(notes);
+                dirs.push(waybill_core::claim::dir());
+                dirs
             };
             let seen = crate::bar::signature(&dirs);
             for _ in 0..30 {
@@ -852,5 +1081,163 @@ mod tests {
         assert_eq!(shown("/v1/say"), "/v1/say");
         assert_eq!(shown("a\nb"), "a\\nb");
         assert_eq!(shown(&"x".repeat(500)).len(), 83);
+    }
+
+    #[test]
+    fn same_screen_ignores_minor_drift_and_catches_real_changes() {
+        let now = 1_795_014_000;
+        let hour = now / clock::HOUR;
+        let snap = waybill_core::demo::snapshot(now, Zone::Fixed(0));
+        let palette = Palette::default();
+        let options: BTreeMap<String, Vec<String>> = snap
+            .cards
+            .iter()
+            .filter(|c| c.decision && c.ended.is_none())
+            .map(|c| (c.uuid.clone(), c.options.clone()))
+            .collect();
+        let cur = Current {
+            version: 1,
+            hour,
+            palette: palette.clone(),
+            options: options.clone(),
+            snap: Arc::new(snap.clone()),
+            screen: Arc::new(String::new()),
+            glance: Arc::new(String::new()),
+        };
+
+        // Same hour and tiny urgency bump with same lane order: unchanged.
+        let mut drifted = snap.clone();
+        drifted.now += 120;
+        for c in &mut drifted.cards {
+            c.urgency += 0.001;
+        }
+        assert!(same_screen(&cur, &drifted, &palette, &options, hour));
+
+        // Hour rollover: changed.
+        assert!(!same_screen(&cur, &drifted, &palette, &options, hour + 1));
+
+        // Urgency flipping card order inside Ready: changed.
+        let mut reordered = snap.clone();
+        let ready_idx: Vec<usize> = reordered
+            .cards
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.lane == waybill_core::model::Lane::Ready)
+            .map(|(i, _)| i)
+            .collect();
+        assert!(ready_idx.len() >= 2);
+        let lo = reordered.cards[ready_idx[0]]
+            .urgency
+            .min(reordered.cards[ready_idx[1]].urgency);
+        let hi = reordered.cards[ready_idx[0]]
+            .urgency
+            .max(reordered.cards[ready_idx[1]].urgency);
+        if reordered.cards[ready_idx[0]].urgency == hi {
+            reordered.cards[ready_idx[0]].urgency = lo - 10.0;
+        } else {
+            reordered.cards[ready_idx[1]].urgency = lo - 10.0;
+        }
+        assert!(!same_screen(&cur, &reordered, &palette, &options, hour));
+
+        // Option change: changed.
+        let mut opts2 = options.clone();
+        if let Some((_, v)) = opts2.iter_mut().next() {
+            v.push("Another".into());
+        }
+        assert!(!same_screen(&cur, &snap, &palette, &opts2, hour));
+
+        // Card title change: changed.
+        let mut retitled = snap.clone();
+        retitled.cards[0].title.push('!');
+        assert!(!same_screen(&cur, &retitled, &palette, &options, hour));
+
+        // Palette change: changed.
+        let mut pal2 = palette.clone();
+        pal2.warn = waybill_core::theme::Rgba(1.0, 0.0, 0.0, 1.0);
+        assert!(!same_screen(&cur, &snap, &pal2, &options, hour));
+    }
+
+    #[test]
+    fn once_releases_lock_across_ids_and_dedups_same_id() {
+        let server = Arc::new(Server {
+            demo: true,
+            config: Mutex::new(CachedConfig {
+                cfg: Config::default(),
+                stamp: crate::watch::config_stamp(),
+                data_dir: None,
+                notes_dir: None,
+            }),
+            answered: Mutex::new(Answered {
+                in_flight: HashSet::new(),
+                done: VecDeque::new(),
+            }),
+            answered_changed: Condvar::new(),
+            current: Mutex::new(Current {
+                version: 0,
+                hour: 0,
+                palette: Palette::default(),
+                options: BTreeMap::new(),
+                snap: Arc::new(Snapshot::default()),
+                screen: Arc::new(String::new()),
+                glance: Arc::new(String::new()),
+            }),
+            changed: Condvar::new(),
+            reading: Mutex::new(()),
+        });
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let (s1, b1) = (server.clone(), barrier.clone());
+        let t1 = std::thread::spawn(move || {
+            s1.once(Some("id-a"), || {
+                b1.wait();
+                (200, "a".into())
+            })
+        });
+        let (s2, b2) = (server.clone(), barrier);
+        let t2 = std::thread::spawn(move || {
+            s2.once(Some("id-b"), || {
+                b2.wait();
+                (200, "b".into())
+            })
+        });
+        assert_eq!(t1.join().unwrap(), (200, "a".into()));
+        assert_eq!(t2.join().unwrap(), (200, "b".into()));
+
+        // Same id executes once even under concurrent calls.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (s3, c3) = (server.clone(), calls.clone());
+        let t3 = std::thread::spawn(move || {
+            s3.once(Some("same"), || {
+                c3.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(80));
+                (200, "ok".into())
+            })
+        });
+        let (s4, c4) = (server.clone(), calls.clone());
+        let t4 = std::thread::spawn(move || {
+            s4.once(Some("same"), || {
+                c4.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(80));
+                (200, "ok".into())
+            })
+        });
+        assert_eq!(t3.join().unwrap(), (200, "ok".into()));
+        assert_eq!(t4.join().unwrap(), (200, "ok".into()));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ignore_sigpipe_prevents_closed_pipe_crash() {
+        use std::os::fd::FromRawFd;
+        ignore_sigpipe();
+        let mut fds = [0 as libc::c_int; 2];
+        // SAFETY: pipe writes two valid fds into fds.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: close the read end so writing hits EPIPE.
+        unsafe { libc::close(fds[0]) };
+        // SAFETY: fds[1] is a valid owned write fd.
+        let mut writer = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+        let err = respond(&mut writer, 200, "{}").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
     }
 }

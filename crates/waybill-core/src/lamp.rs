@@ -104,17 +104,8 @@ pub struct BarLine {
     pub class: &'static str,
 }
 
-/// How many projects have ready work and nobody on it.
-fn send_count(s: &Snapshot) -> usize {
-    crate::model::glance(s)
-        .iter()
-        .filter(|g| g.verdict == crate::model::Verdict::Send)
-        .count()
-}
-
 /// "Send Claude: atlas, android and 3 more", in the roster's order.
-pub fn send_line(s: &Snapshot) -> Option<String> {
-    let r = crate::plan::roster(s);
+pub fn send_line_from(r: &crate::plan::Roster) -> Option<String> {
     let names: Vec<&str> = r
         .rows
         .iter()
@@ -132,14 +123,66 @@ pub fn send_line(s: &Snapshot) -> Option<String> {
     }
 }
 
+/// "Send Claude: atlas, android and 3 more", in the roster's order.
+pub fn send_line(s: &Snapshot) -> Option<String> {
+    send_line_from(&crate::plan::roster(s))
+}
+
 pub fn bar_line(s: &Snapshot, cfg: &BarCfg) -> BarLine {
-    let lamp = lamp(s);
     let p = &s.pulse;
+    let alarms = alarms(s);
+    let (state, why) = if s.error.is_some() {
+        (State::Error, "The task list could not be read".to_string())
+    } else if !alarms.is_empty() {
+        let why = match alarms.as_slice() {
+            [one] => format!("Alarm: {}", one.title),
+            many => format!(
+                "{} alarms: {}",
+                many.len(),
+                many.iter()
+                    .map(|c| c.title.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+        };
+        (State::Alarm, why)
+    } else if p.holding > 0 {
+        (
+            State::NeedsYou,
+            format!(
+                "{} of yours {} up {}",
+                plural(p.holding, "task", "tasks"),
+                if p.holding == 1 { "holds" } else { "hold" },
+                plural(p.held_up, "other", "others")
+            ),
+        )
+    } else if p.decisions_open > 0 {
+        (
+            State::NeedsYou,
+            format!(
+                "{} {} open",
+                plural(p.decisions_open, "decision", "decisions"),
+                if p.decisions_open == 1 { "is" } else { "are" }
+            ),
+        )
+    } else {
+        (
+            State::Calm,
+            "Nothing of yours holds anything up".to_string(),
+        )
+    };
+    let lamp = Lamp { state, why };
     let format = match lamp.state {
         State::Alarm => &cfg.format_alarm,
         State::NeedsYou => &cfg.format,
         _ => &cfg.format_calm,
     };
+    let roster = crate::plan::roster(s);
+    let send_count = roster
+        .rows
+        .iter()
+        .filter(|g| g.verdict == crate::model::Verdict::Send)
+        .count();
     // A decision counts as something that holds work up.
     let holding = p.holding.max(p.decisions_open);
     let text = format
@@ -150,8 +193,8 @@ pub fn bar_line(s: &Snapshot, cfg: &BarCfg) -> BarLine {
         .replace("{doing}", &p.lanes.doing.to_string())
         .replace("{done}", &p.lanes.done.to_string())
         .replace("{dropped}", &p.lanes.dropped.to_string())
-        .replace("{alarms}", &alarms(s).len().to_string())
-        .replace("{send}", &send_count(s).to_string());
+        .replace("{alarms}", &alarms.len().to_string())
+        .replace("{send}", &send_count.to_string());
     let mut tooltip = vec![lamp.why.clone()];
     if let Some(e) = &s.error {
         tooltip.push(e.clone());
@@ -168,7 +211,7 @@ pub fn bar_line(s: &Snapshot, cfg: &BarCfg) -> BarLine {
             today.push_str(&format!(" · {} dropped", p.lanes.dropped));
         }
         tooltip.push(today);
-        if let Some(line) = send_line(s) {
+        if let Some(line) = send_line_from(&roster) {
             tooltip.push(line);
         }
     }

@@ -178,9 +178,19 @@ const CYCLE: [(&str, i64); 6] = [
 pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone) -> Pulse {
     let today = zone.day(now);
     let first = today - SPAN as i64 + 1;
+    let mut day_starts = [0i64; SPAN + 1];
+    for (i, start) in day_starts.iter_mut().enumerate() {
+        *start = zone.day_start(first + i as i64);
+    }
+    let mut ends = [0i64; SPAN];
+    for i in 0..SPAN {
+        ends[i] = day_starts[i + 1].min(now);
+    }
     let slot = |ts: i64| -> Option<usize> {
-        let d = zone.day(ts) - first;
-        (0..SPAN as i64).contains(&d).then_some(d as usize)
+        if ts < day_starts[0] || ts >= day_starts[SPAN] {
+            return None;
+        }
+        Some(day_starts.partition_point(|&s| s <= ts) - 1)
     };
     let mut days: Vec<DayStat> = (0..SPAN as i64)
         .map(|i| DayStat {
@@ -189,6 +199,8 @@ pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone
             ..Default::default()
         })
         .collect();
+    let mut diff_yours = [0i64; SPAN + 1];
+    let mut diff_agents = [0i64; SPAN + 1];
     let mut punch = vec![vec![0u32; 24]; 7];
     let mut cycle: Vec<Bucket> = CYCLE
         .iter()
@@ -202,6 +214,7 @@ pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone
     let mut decision_hours: Vec<f32> = Vec::new();
     let (mut visits_span, mut visits_with_commit) = (0u32, 0u32);
     let week = now - 7 * DAY;
+    let punch_start = now - 28 * DAY;
     let (mut done_week, mut added_week, mut visits_week) = (0, 0, 0);
     let mut dropped_week = Drops::default();
     let (mut decisions_done, mut decisions_dropped) = (0, Drops::default());
@@ -210,13 +223,31 @@ pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone
         if t.status == Status::Recurring {
             continue;
         }
+        // Open work at the end of each day via difference array, O(log SPAN) per task.
+        if t.end.is_none_or(|e| e > ends[0]) && t.entry <= ends[SPAN - 1] {
+            let lo = ends.partition_point(|&end| end < t.entry);
+            let hi = match t.end {
+                None => SPAN,
+                Some(e) => ends.partition_point(|&end| end < e),
+            };
+            if lo < hi {
+                let diff = if rules.yours(t) {
+                    &mut diff_yours
+                } else {
+                    &mut diff_agents
+                };
+                diff[lo] += 1;
+                diff[hi] -= 1;
+            }
+        }
         let name = t.project.clone().unwrap_or_else(|| "(none)".into());
         if let Some(i) = slot(t.entry) {
             days[i].added += 1;
         }
         added_week += u32::from(t.entry >= week);
         for a in &t.annotations {
-            if let Some(i) = slot(a.entry) {
+            let s = slot(a.entry);
+            if let Some(i) = s {
                 days[i].visits += 1;
                 visits_span += 1;
                 visits_with_commit += u32::from(!crate::model::shas(&a.description).is_empty());
@@ -230,8 +261,12 @@ pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone
                 }
             }
             visits_week += u32::from(a.entry >= week);
-            if a.entry >= now - 28 * DAY {
-                punch[weekday(zone.day(a.entry))][zone.hour(a.entry)] += 1;
+            if a.entry >= punch_start {
+                let wd = match s {
+                    Some(i) => days[i].weekday,
+                    None => weekday(zone.day(a.entry)),
+                };
+                punch[wd][zone.hour(a.entry)] += 1;
             }
         }
         if t.open() {
@@ -241,7 +276,9 @@ pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone
             p.doing += u32::from(t.start.is_some());
         }
         if let (Some(o), Some(end)) = (Outcome::of(t), t.end) {
-            if let Some(i) = slot(end) {
+            if end >= day_starts[0]
+                && let Some(i) = slot(end)
+            {
                 let lived = end - t.entry;
                 let bucket = CYCLE.iter().position(|(_, limit)| lived < *limit);
                 let decision = t.has_tag(&rules.decision);
@@ -262,9 +299,9 @@ pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone
                     if p.spark.is_empty() {
                         p.spark = vec![0; 14];
                     }
-                    let back = today - zone.day(end);
-                    if (0..14).contains(&back) {
-                        p.spark[13 - back as usize] += 1;
+                    let back = SPAN - 1 - i;
+                    if back < 14 {
+                        p.spark[13 - back] += 1;
                     }
                     if let Some(b) = bucket {
                         cycle[b].count += 1;
@@ -286,19 +323,12 @@ pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone
         }
     }
 
-    // Open work at the end of each day. A deleted task was open until it was
-    // deleted.
+    let (mut open_yours, mut open_agents) = (0i64, 0i64);
     for (i, day) in days.iter_mut().enumerate() {
-        let end = zone.day_start(first + i as i64 + 1).min(now);
-        for t in tasks.iter().filter(|t| t.status != Status::Recurring) {
-            if t.entry <= end && t.end.is_none_or(|e| e > end) {
-                if rules.yours(t) {
-                    day.open_yours += 1;
-                } else {
-                    day.open_agents += 1;
-                }
-            }
-        }
+        open_yours += diff_yours[i];
+        open_agents += diff_agents[i];
+        day.open_yours = open_yours.max(0) as u32;
+        day.open_agents = open_agents.max(0) as u32;
     }
 
     let mut lanes = LaneCounts::default();
@@ -480,5 +510,151 @@ mod tests {
             (p.projects[0].done_span, p.projects[0].dropped_span),
             (1, 5)
         );
+    }
+
+    #[test]
+    fn open_counts_and_slots_match_reference_across_window_edges() {
+        let zone = Zone::Fixed(-6 * HOUR);
+        let today = zone.day(NOW);
+        let first = today - SPAN as i64 + 1;
+        let end_of = |i: usize| zone.day_start(first + i as i64 + 1).min(NOW);
+        let mk = |id: &str, entry: i64, end: Option<i64>, yours: bool, status: Status| {
+            let mut t = task(id, id);
+            t.entry = entry;
+            t.end = end;
+            t.status = status;
+            if yours {
+                t.tags = vec!["me".into()];
+            }
+            t
+        };
+        let tasks = [
+            mk(
+                "edge0",
+                end_of(0) - HOUR,
+                Some(end_of(0)),
+                false,
+                Status::Completed,
+            ),
+            mk(
+                "exact01",
+                end_of(0),
+                Some(end_of(1)),
+                true,
+                Status::Completed,
+            ),
+            mk(
+                "old",
+                zone.day_start(first) - 10 * DAY,
+                Some(zone.day_start(first) - DAY),
+                false,
+                Status::Completed,
+            ),
+            mk(
+                "long",
+                zone.day_start(first) - 5 * DAY,
+                None,
+                true,
+                Status::Pending,
+            ),
+            mk("zero", end_of(5), Some(end_of(5)), false, Status::Deleted),
+            mk("rec", zone.day_start(first), None, false, Status::Recurring),
+            mk(
+                "late",
+                zone.day_start(first + 40),
+                None,
+                false,
+                Status::Pending,
+            ),
+            {
+                let mut t = mk(
+                    "post",
+                    zone.day_start(first) - 20 * DAY,
+                    Some(zone.day_start(first) - 10 * DAY),
+                    false,
+                    Status::Completed,
+                );
+                t.annotations = vec![Annotation {
+                    entry: NOW - HOUR,
+                    description: "note in a1b2c3d".into(),
+                }];
+                t
+            },
+            {
+                let mut t = mk("skew", NOW - 2 * DAY, None, false, Status::Pending);
+                t.annotations = vec![Annotation {
+                    entry: NOW + 2 * DAY,
+                    description: "ahead".into(),
+                }];
+                t
+            },
+        ];
+        let rules = Rules::default();
+        let got = build(&tasks, &[], &rules, NOW, zone);
+        assert_eq!(got.days[SPAN - 1].visits, 1, "post-close visit counted");
+        assert_eq!(
+            got.punch[weekday(zone.day(NOW + 2 * DAY))][zone.hour(NOW + 2 * DAY)],
+            1
+        );
+        for (i, day) in got.days.iter().enumerate() {
+            let end = end_of(i);
+            let mut exp_y = 0u32;
+            let mut exp_a = 0u32;
+            for t in tasks.iter().filter(|t| t.status != Status::Recurring) {
+                if t.entry <= end && t.end.is_none_or(|e| e > end) {
+                    if rules.yours(t) {
+                        exp_y += 1;
+                    } else {
+                        exp_a += 1;
+                    }
+                }
+            }
+            assert_eq!(
+                (day.open_yours, day.open_agents),
+                (exp_y, exp_a),
+                "mismatch on day {i} ({})",
+                day.label
+            );
+        }
+        // Check DST windows in the machine's local zone (Nov 1 fall-back / Mar 8 spring-forward).
+        for now in [1_793_606_400i64, 1_773_043_200i64] {
+            let local_today = Zone::Local.day(now);
+            let local_first = local_today - SPAN as i64 + 1;
+            let local_tasks = [
+                mk(
+                    "dst-open",
+                    Zone::Local.day_start(local_first + 10) - 1,
+                    Some(Zone::Local.day_start(local_first + 40)),
+                    false,
+                    Status::Completed,
+                ),
+                mk(
+                    "dst-mid",
+                    Zone::Local.day_start(local_first + 40),
+                    None,
+                    true,
+                    Status::Pending,
+                ),
+            ];
+            let p = build(&local_tasks, &[], &rules, now, Zone::Local);
+            for (i, day) in p.days.iter().enumerate() {
+                let end = Zone::Local.day_start(local_first + i as i64 + 1).min(now);
+                let mut exp_y = 0u32;
+                let mut exp_a = 0u32;
+                for t in &local_tasks {
+                    if t.entry <= end && t.end.is_none_or(|e| e > end) {
+                        if rules.yours(t) {
+                            exp_y += 1;
+                        } else {
+                            exp_a += 1;
+                        }
+                    }
+                }
+                assert_eq!((day.open_yours, day.open_agents), (exp_y, exp_a));
+            }
+            let expected_done_slot =
+                (Zone::Local.day(Zone::Local.day_start(local_first + 40)) - local_first) as usize;
+            assert_eq!(p.days[expected_done_slot].done, 1);
+        }
     }
 }

@@ -3,8 +3,10 @@
 use crate::theme;
 use gtk::glib;
 use gtk::prelude::*;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use waybill_core::clock;
-use waybill_core::model::{Card, Lane, Snapshot};
+use waybill_core::model::{Card, Snapshot};
 
 pub fn esc(s: &str) -> String {
     glib::markup_escape_text(s).to_string()
@@ -182,23 +184,27 @@ pub fn ago(seconds: i64) -> String {
     }
 }
 
-/// Makes a lamp beat while it is on screen, a few steps a second. A style's
-/// animation would keep the frame clock running for a page that is not
-/// shown, and draw sixty times a second on one that is.
+/// Makes a lamp beat while it is on screen, throttled to ~8.3 Hz on the
+/// widget's frame clock so hidden workspaces pause automatically.
 pub fn beat(lamp: &gtk::Label) {
     if !crate::charts::animated() {
         return;
     }
-    let timer: std::rc::Rc<std::cell::RefCell<Option<glib::SourceId>>> = Default::default();
-    let t = timer.clone();
+    let tick: Rc<RefCell<Option<gtk::TickCallbackId>>> = Default::default();
+    let t = tick.clone();
     lamp.connect_map(move |l| {
-        let (weak, born) = (l.downgrade(), std::time::Instant::now());
-        let id = glib::timeout_add_local(std::time::Duration::from_millis(120), move || {
-            let Some(l) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let t = born.elapsed().as_secs_f64() * std::f64::consts::PI / 1.1;
-            l.set_opacity(0.675 + 0.325 * t.cos());
+        let born = std::time::Instant::now();
+        let last: Cell<Option<i64>> = Cell::new(None);
+        let id = l.add_tick_callback(move |l, clock| {
+            let now = clock.frame_time();
+            if last
+                .get()
+                .is_none_or(|prev| now.saturating_sub(prev) >= 120_000)
+            {
+                last.set(Some(now));
+                let phase = born.elapsed().as_secs_f64() * std::f64::consts::PI / 1.1;
+                l.set_opacity(0.675 + 0.325 * phase.cos());
+            }
             glib::ControlFlow::Continue
         });
         if let Some(old) = t.replace(Some(id)) {
@@ -206,11 +212,43 @@ pub fn beat(lamp: &gtk::Label) {
         }
     });
     lamp.connect_unmap(move |l| {
-        if let Some(id) = timer.take() {
+        if let Some(id) = tick.take() {
             id.remove();
         }
         l.set_opacity(1.0);
     });
+}
+
+/// Weak references to relative-time labels updated in-place on a 60s timer
+/// without rebuilding widgets.
+type ClockEntry = (glib::WeakRef<gtk::Label>, Box<dyn Fn(i64) -> String>);
+
+#[derive(Default)]
+pub struct Clocks(RefCell<Vec<ClockEntry>>);
+
+impl Clocks {
+    pub fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    pub fn watch(&self, label: &gtk::Label, format: impl Fn(i64) -> String + 'static) {
+        self.0
+            .borrow_mut()
+            .push((label.downgrade(), Box::new(format)));
+    }
+
+    pub fn update(&self, now: i64) {
+        self.0.borrow_mut().retain(|(w, f)| {
+            let Some(l) = w.upgrade() else {
+                return false;
+            };
+            let next = f(now);
+            if l.text().as_str() != next {
+                l.set_label(&next);
+            }
+            true
+        });
+    }
 }
 
 fn each(w: &gtk::Widget, f: &mut impl FnMut(&gtk::Widget)) {
@@ -315,20 +353,7 @@ pub fn after_read(old: &Snapshot, new: Snapshot) -> Snapshot {
 /// Whether two readings would draw the same, but for the time and for
 /// urgency, which grows by itself and is only drawn as an order.
 pub fn same_list(a: &Snapshot, b: &Snapshot) -> bool {
-    let plain = |s: &Snapshot| {
-        let mut s = s.clone();
-        s.now = 0;
-        s.cards.iter_mut().for_each(|c| c.urgency = 0.0);
-        s
-    };
-    let order = |s: &Snapshot| -> Vec<String> {
-        Lane::ALL
-            .iter()
-            .flat_map(|l| s.lane(*l))
-            .map(|c| c.uuid.clone())
-            .collect()
-    };
-    plain(a) == plain(b) && order(a) == order(b)
+    a.same_content(b) && a.same_order(b)
 }
 
 /// A flat, full-width button around `child`.

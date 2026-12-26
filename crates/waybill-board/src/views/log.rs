@@ -35,7 +35,7 @@ struct Rows {
     filters: gtk::Box,
     tx: Tx,
     filter: Cell<Filter>,
-    snap: RefCell<Option<Snapshot>>,
+    snap: RefCell<Option<Rc<Snapshot>>>,
 }
 
 /// More rows than this and the list stops; the ribbon still counts them all.
@@ -97,7 +97,7 @@ impl LogView {
         self.ribbon.area.set_content_height(ui::scaled(96.0));
     }
 
-    pub fn set(&self, s: &Snapshot) {
+    pub fn set(&self, s: &Rc<Snapshot>) {
         // Hours are counted on the local clock so the day marks fall on
         // local midnights.
         let local = |ts: i64| ts + s.offset;

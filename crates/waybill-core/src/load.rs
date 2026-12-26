@@ -68,14 +68,95 @@ fn checked(c: &Command, out: std::process::Output) -> anyhow::Result<String> {
         };
         bail!("{:?} failed: {said}", c.get_program());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(String::from_utf8(out.stdout)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+}
+
+/// Filter for `waybill bar`: open tasks plus tasks closed since yesterday.
+pub const FILTER_BAR: &[&str] = &[
+    "(",
+    "status:pending",
+    "or",
+    "status:waiting",
+    "or",
+    "end.after:today-1d",
+    ")",
+];
+
+/// Filter for single-task CLI commands: open tasks plus the last week's closes.
+pub const FILTER_RECENT: &[&str] = &[
+    "(",
+    "status:pending",
+    "or",
+    "status:waiting",
+    "or",
+    "end.after:today-8d",
+    ")",
+];
+
+/// Filter for `waybill lint`: open tasks plus completed tasks within `DROP_LOOKBACK`.
+pub const FILTER_LINT: &[&str] = &[
+    "(",
+    "status:pending",
+    "or",
+    "status:waiting",
+    "or",
+    "end.after:today-15d",
+    ")",
+];
+
+/// Filter for the board and phone server: open tasks plus the charts' 42-day window.
+pub const FILTER_BOARD: &[&str] = &[
+    "(",
+    "status:pending",
+    "or",
+    "status:waiting",
+    "or",
+    "end.after:today-43d",
+    "or",
+    "modified.after:today-43d",
+    ")",
+];
+
+/// Filter for open tasks only (`waybill find` without `--all`).
+pub const FILTER_OPEN: &[&str] = &["(", "status:pending", "or", "status:waiting", ")"];
+
+pub(crate) fn export_command(cfg: &Config, filter: &[&str]) -> anyhow::Result<Command> {
+    let mut c = command(cfg)?;
+    c.args(filter);
+    c.arg("export");
+    Ok(c)
+}
+
+/// Tasks matching a Taskwarrior filter expression.
+pub fn export_filtered(cfg: &Config, filter: &[&str]) -> anyhow::Result<Vec<Task>> {
+    let c = export_command(cfg, filter)?;
+    crate::task::parse(&run(c)?).context("task export did not print the JSON Waybill reads")
 }
 
 /// Every task Taskwarrior knows.
 pub fn export(cfg: &Config) -> anyhow::Result<Vec<Task>> {
-    let mut c = command(cfg)?;
-    c.arg("export");
-    crate::task::parse(&run(c)?).context("task export did not print the JSON Waybill reads")
+    export_filtered(cfg, &[])
+}
+
+pub fn export_bar(cfg: &Config) -> anyhow::Result<Vec<Task>> {
+    export_filtered(cfg, FILTER_BAR)
+}
+
+pub fn export_board(cfg: &Config) -> anyhow::Result<Vec<Task>> {
+    export_filtered(cfg, FILTER_BOARD)
+}
+
+pub fn export_recent(cfg: &Config) -> anyhow::Result<Vec<Task>> {
+    export_filtered(cfg, FILTER_RECENT)
+}
+
+pub fn export_lint(cfg: &Config) -> anyhow::Result<Vec<Task>> {
+    export_filtered(cfg, FILTER_LINT)
+}
+
+pub fn export_open(cfg: &Config) -> anyhow::Result<Vec<Task>> {
+    export_filtered(cfg, FILTER_OPEN)
 }
 
 /// One task as Taskwarrior exports it, every field kept.
@@ -107,12 +188,22 @@ pub fn reader_file(path: &Path) -> bool {
         || (name.ends_with("-wal") && std::fs::metadata(path).map_or(0, |m| m.len()) == 0)
 }
 
+/// The folder of `<uuid>.md` notes, deriving from an already-fetched `data_dir`
+/// when `notes.dir` is empty.
+pub fn notes_dir_from(cfg: &Config, data_dir: Option<&Path>) -> Option<PathBuf> {
+    if cfg.notes.dir.trim().is_empty() {
+        data_dir.map(|d| d.join("notes"))
+    } else {
+        Some(crate::paths::expand(&cfg.notes.dir))
+    }
+}
+
 /// The folder of `<uuid>.md` notes.
 pub fn notes_dir(cfg: &Config) -> Option<PathBuf> {
     if cfg.notes.dir.trim().is_empty() {
-        data_dir(cfg).map(|d| d.join("notes"))
+        notes_dir_from(cfg, data_dir(cfg).as_deref())
     } else {
-        Some(crate::paths::expand(&cfg.notes.dir))
+        notes_dir_from(cfg, None)
     }
 }
 
@@ -138,10 +229,10 @@ pub fn rules(cfg: &Config) -> Rules {
     }
 }
 
-/// The whole read: export, notes, model. A failure comes back as a snapshot
-/// that says why, so the board has something to show.
+/// The whole read: filtered 43-day export, notes, model. A failure comes back
+/// as a snapshot that says why, so the board has something to show.
 pub fn snapshot(cfg: &Config, notes: Option<&Path>, now: i64, zone: Zone) -> Snapshot {
-    match export(cfg) {
+    match export_board(cfg) {
         Ok(tasks) => {
             let noted = notes.map(noted).unwrap_or_default();
             let mut snap = crate::model::build(&tasks, &noted, &rules(cfg), now, zone);
@@ -152,5 +243,131 @@ pub fn snapshot(cfg: &Config, notes: Option<&Path>, now: i64, zone: Zone) -> Sna
             snap
         }
         Err(e) => Snapshot::failed(now, zone, format!("{e:#}")),
+    }
+}
+
+/// Lightweight read for single-task CLI commands: open tasks plus the last
+/// week's closes, skipping lines, log, pulse history, and full note scanning.
+pub fn snapshot_light(cfg: &Config, now: i64, zone: Zone) -> Snapshot {
+    match export_recent(cfg) {
+        Ok(tasks) => {
+            let empty = HashSet::new();
+            let mut snap = crate::model::build_light(&tasks, &empty, &rules(cfg), now, zone);
+            crate::claim::apply(&mut snap, &crate::claim::list(), crate::claim::boot_time());
+            snap
+        }
+        Err(e) => Snapshot::failed(now, zone, format!("{e:#}")),
+    }
+}
+
+/// Minimal read for `waybill bar`: open tasks plus today's closes, skipping
+/// lines, log, pulse history, and scanning the notes directory. Reads only
+/// open decision notes directly so `Verdict::Picks` vs `Verdict::Send` stays
+/// exact. Also returns the earliest future `wait` timestamp on an open task.
+pub fn bar_snapshot(
+    cfg: &Config,
+    notes: Option<&Path>,
+    now: i64,
+    zone: Zone,
+) -> (Snapshot, Option<i64>) {
+    match export_bar(cfg) {
+        Ok(tasks) => {
+            let next_wait = tasks
+                .iter()
+                .filter(|t| t.open())
+                .filter_map(|t| t.wait.filter(|&w| w > now))
+                .min();
+            let mut snap = crate::model::build_bar(&tasks, &rules(cfg), now, zone);
+            crate::claim::apply(&mut snap, &crate::claim::list(), crate::claim::boot_time());
+            if let Some(dir) = notes {
+                for c in snap
+                    .cards
+                    .iter_mut()
+                    .filter(|c| c.decision && c.ended.is_none())
+                {
+                    if let Some(md) = crate::act::read_note(dir, &c.uuid) {
+                        c.pick = crate::note::choices(&md).pick;
+                    }
+                }
+            }
+            (snap, next_wait)
+        }
+        Err(e) => (Snapshot::failed(now, zone, format!("{e:#}")), None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filtered_export_preserves_command_flags_and_filter_order() {
+        let mut cfg = Config::default();
+        cfg.task.command = "task rc:/tmp/test.rc".into();
+        let args_of = |filter: &[&str]| -> Vec<String> {
+            export_command(&cfg, filter)
+                .unwrap()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        let bar = args_of(FILTER_BAR);
+        assert_eq!(bar[0], "rc:/tmp/test.rc");
+        assert!(bar.contains(&"rc.gc=off".to_string()));
+        assert!(bar.contains(&"rc.verbose=nothing".to_string()));
+        assert!(bar.contains(&"rc.confirmation=off".to_string()));
+        assert!(bar.contains(&"rc.json.array=on".to_string()));
+        assert_eq!(
+            &bar[5..],
+            &[
+                "(",
+                "status:pending",
+                "or",
+                "status:waiting",
+                "or",
+                "end.after:today-1d",
+                ")",
+                "export",
+            ]
+        );
+        let board = args_of(FILTER_BOARD);
+        assert_eq!(
+            &board[5..],
+            &[
+                "(",
+                "status:pending",
+                "or",
+                "status:waiting",
+                "or",
+                "end.after:today-43d",
+                "or",
+                "modified.after:today-43d",
+                ")",
+                "export",
+            ]
+        );
+        let recent = args_of(FILTER_RECENT);
+        assert!(recent.contains(&"end.after:today-8d".to_string()));
+        assert_eq!(recent.last().map(String::as_str), Some("export"));
+        let lint = args_of(FILTER_LINT);
+        assert!(lint.contains(&"end.after:today-15d".to_string()));
+        let full = args_of(&[]);
+        assert_eq!(full.len(), 6);
+        assert_eq!(full.last().map(String::as_str), Some("export"));
+    }
+
+    #[test]
+    fn notes_dir_from_uses_given_data_dir_or_override() {
+        let mut cfg = Config::default();
+        assert_eq!(
+            notes_dir_from(&cfg, Some(Path::new("/tmp/taskdata"))),
+            Some(PathBuf::from("/tmp/taskdata/notes"))
+        );
+        assert_eq!(notes_dir_from(&cfg, None), None);
+        cfg.notes.dir = "/tmp/custom-notes".into();
+        assert_eq!(
+            notes_dir_from(&cfg, None),
+            Some(PathBuf::from("/tmp/custom-notes"))
+        );
     }
 }
