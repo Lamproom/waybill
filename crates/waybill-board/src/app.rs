@@ -284,61 +284,11 @@ fn serve(server: Server, tx: async_channel::Sender<Msg>) {
     });
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LuaFocus {
-    Focused,
-    NotFound,
-    Unsupported,
-}
-
-fn parse_hypr_lua_focus(reply: &str) -> LuaFocus {
-    if reply.trim() == "ok" {
-        LuaFocus::Focused
-    } else if reply.contains("window not found") {
-        LuaFocus::NotFound
-    } else {
-        LuaFocus::Unsupported
-    }
-}
-
-fn hypr_focus_with<F>(target: &str, mut query: F) -> bool
-where
-    F: FnMut(&str) -> anyhow::Result<String>,
-{
-    // Hyprland with a Lua config takes a dispatcher expression;
-    // older ones take the dispatcher's name. Leading `/` marks
-    // empty IPC flags, matching what `hyprctl dispatch` sends.
-    let cmd = format!("/dispatch hl.dsp.focus({{ window = \"{target}\" }})");
-    let Ok(reply) = query(&cmd) else {
-        return false;
-    };
-    match parse_hypr_lua_focus(&reply) {
-        LuaFocus::Focused => true,
-        LuaFocus::NotFound => false,
-        LuaFocus::Unsupported => {
-            query(&format!("/dispatch focuswindow {target}")).is_ok_and(|out| out.trim() == "ok")
-        }
-    }
-}
-
 /// Asks the compositor to bring the board forward, wherever it is. A
 /// window cannot do this for itself on Wayland; without a compositor we
 /// know how to ask, it stays where it is and shows as wanting attention.
 pub fn raise() {
-    match bar_anchor::compositor() {
-        Some("Hyprland") => {
-            hypr_focus_with(&format!("class:{APP_ID}"), bar_anchor::hypr::query);
-        }
-        Some("sway") => {
-            let _ = std::process::Command::new("swaymsg")
-                .args([&format!("[app_id=\"{APP_ID}\"]"), "focus"])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
-        _ => {}
-    }
+    let _ = bar_anchor::focus(&bar_anchor::WindowTarget::AppId(APP_ID.into()));
 }
 
 fn arg(args: &[String], name: &str) -> Option<String> {
@@ -631,108 +581,5 @@ mod tests {
         // An anchor it cannot read still toggles, at no anchor.
         assert!(matches!(heard(r#"{"toggle":7}"#), Some(Msg::Toggle(None))));
         assert!(heard(r#"{"hide":true}"#).is_none());
-    }
-
-    #[test]
-    fn parse_hypr_lua_focus_classifies_replies() {
-        assert_eq!(parse_hypr_lua_focus("ok"), LuaFocus::Focused);
-        assert_eq!(parse_hypr_lua_focus("ok\n"), LuaFocus::Focused);
-        assert_eq!(
-            parse_hypr_lua_focus("warning: =[C]:-1: hl.focus: window not found"),
-            LuaFocus::NotFound
-        );
-        assert_eq!(
-            parse_hypr_lua_focus("warning: =[C]:-1: hl.focus: window not found\n"),
-            LuaFocus::NotFound
-        );
-        assert_eq!(
-            parse_hypr_lua_focus("Invalid dispatcher"),
-            LuaFocus::Unsupported
-        );
-        assert_eq!(
-            parse_hypr_lua_focus("error: bad syntax"),
-            LuaFocus::Unsupported
-        );
-        assert_eq!(parse_hypr_lua_focus(""), LuaFocus::Unsupported);
-    }
-
-    #[test]
-    fn hypr_focus_with_uses_ipc_and_falls_back_cleanly() {
-        let target = format!("class:{APP_ID}");
-
-        let mut calls = vec![];
-        assert!(hypr_focus_with(&target, |cmd| {
-            calls.push(cmd.to_string());
-            Ok("ok".into())
-        }));
-        assert_eq!(
-            calls,
-            [format!(
-                "/dispatch hl.dsp.focus({{ window = \"class:{APP_ID}\" }})"
-            )]
-        );
-
-        // Lua not-found does not fall back to focuswindow.
-        let mut calls = vec![];
-        assert!(!hypr_focus_with(&target, |cmd| {
-            calls.push(cmd.to_string());
-            Ok("warning: =[C]:-1: hl.focus: window not found".into())
-        }));
-        assert_eq!(calls.len(), 1);
-
-        // Non-Lua Hyprland falls back to focuswindow.
-        let mut calls = vec![];
-        assert!(hypr_focus_with(&target, |cmd| {
-            calls.push(cmd.to_string());
-            if calls.len() == 1 {
-                Ok("Invalid dispatcher".into())
-            } else {
-                Ok("ok".into())
-            }
-        }));
-        assert_eq!(
-            calls,
-            [
-                format!("/dispatch hl.dsp.focus({{ window = \"class:{APP_ID}\" }})"),
-                format!("/dispatch focuswindow class:{APP_ID}"),
-            ]
-        );
-
-        let mut calls = vec![];
-        assert!(!hypr_focus_with(&target, |cmd| {
-            calls.push(cmd.to_string());
-            if calls.len() == 1 {
-                Ok("Invalid dispatcher".into())
-            } else {
-                Ok("Window not found".into())
-            }
-        }));
-        assert_eq!(calls.len(), 2);
-
-        // Error reply also falls back to focuswindow.
-        let mut calls = vec![];
-        assert!(hypr_focus_with(&target, |cmd| {
-            calls.push(cmd.to_string());
-            if calls.len() == 1 {
-                Ok("error: unexpected".into())
-            } else {
-                Ok("ok".into())
-            }
-        }));
-        assert_eq!(
-            calls,
-            [
-                format!("/dispatch hl.dsp.focus({{ window = \"class:{APP_ID}\" }})"),
-                format!("/dispatch focuswindow class:{APP_ID}"),
-            ]
-        );
-
-        // IPC error returns false without fallback.
-        let mut calls = vec![];
-        assert!(!hypr_focus_with(&target, |cmd| {
-            calls.push(cmd.to_string());
-            Err(anyhow::anyhow!("socket closed"))
-        }));
-        assert_eq!(calls.len(), 1);
     }
 }
