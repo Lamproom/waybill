@@ -361,7 +361,7 @@ the lock beside `$XDG_RUNTIME_DIR/waybill/board.sock` (bar-anchor's
 `control`): if a board already holds it, the new process sends
 `{"present": {"card": <uuid or null>}}` there and exits. The running board
 opens that card, presents itself and asks the compositor to focus it
-(`hyprctl dispatch` with a Lua dispatcher, falling back to `focuswindow`,
+(Hyprland's IPC socket with a Lua dispatcher, falling back to `focuswindow`,
 or `swaymsg`), because a Wayland window cannot bring itself forward from
 another workspace. Without a compositor it knows how to ask, it only
 presents itself.
