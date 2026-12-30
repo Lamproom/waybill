@@ -139,6 +139,7 @@ impl DeskView {
                             l.set_max_width_chars(44);
                         }
                         b.set_tooltip_text(Some(option));
+                        ui::named(&b, "press", &format!("rule:{}:{option}", c.uuid));
                         let (tx, uuid, choice) = (self.tx.clone(), c.uuid.clone(), option.clone());
                         b.connect_clicked(move |_| {
                             let _ = tx
@@ -197,6 +198,12 @@ impl DeskView {
                 if stack_opts {
                     keep.set_halign(gtk::Align::Start);
                 }
+                let picks: Vec<&str> = c.heads_ups.iter().map(|h| h.pick.as_str()).collect();
+                ui::named(
+                    &keep,
+                    "press",
+                    &format!("keep:{}:{}", c.uuid, picks.join("/")),
+                );
                 let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
                 keep.connect_clicked(move |_| {
                     let _ = tx.send_blocking(Msg::Do(Action::Keep(uuid.clone())));
@@ -214,6 +221,7 @@ impl DeskView {
                         l.set_max_width_chars(44);
                     }
                     b.set_tooltip_text(Some(&tip));
+                    ui::named(&b, "press", &format!("overturn:{}:{tip}", c.uuid));
                     let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
                     b.connect_clicked(move |_| {
                         let _ =

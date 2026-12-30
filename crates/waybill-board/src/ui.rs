@@ -4,6 +4,7 @@ use crate::theme;
 use gtk::glib;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 use waybill_core::clock;
@@ -294,11 +295,15 @@ fn each(w: &gtk::Widget, f: &mut impl FnMut(&gtk::Widget)) {
     }
 }
 
-fn scrollers(root: &gtk::Widget) -> Vec<gtk::ScrolledWindow> {
-    let mut out = Vec::new();
+/// Every scroller in `root`, by its name and its place among those of that
+/// name.
+fn scrollers(root: &gtk::Widget) -> Vec<((String, usize), gtk::ScrolledWindow)> {
+    let mut out: Vec<((String, usize), gtk::ScrolledWindow)> = Vec::new();
     each(root, &mut |w| {
         if let Some(s) = w.downcast_ref::<gtk::ScrolledWindow>() {
-            out.push(s.clone());
+            let name = s.widget_name().to_string();
+            let before = out.iter().filter(|((n, _), _)| *n == name).count();
+            out.push(((name, before), s.clone()));
         }
     });
     out
@@ -308,34 +313,36 @@ fn scrollers(root: &gtk::Widget) -> Vec<gtk::ScrolledWindow> {
 /// scrolled, and the row or button the keyboard was on.
 pub struct Place {
     root: gtk::Widget,
-    /// What holds the keyboard until the new widgets do; `None` leaves it
-    /// on nothing.
-    rest: Option<gtk::Widget>,
-    scrolled: Vec<f64>,
+    /// By the scroller's name and its place among those of that name.
+    scrolled: HashMap<(String, usize), [Bar; 2]>,
     focused: Option<String>,
 }
 
-/// A view that was rebuilt and has not been drawn since.
-struct Waiting {
-    root: glib::WeakRef<gtk::Widget>,
-    place: Option<Place>,
-    frames: u32,
+/// How far one way of a scroller is scrolled, and in how much.
+#[derive(Clone, Copy)]
+struct Bar {
+    at: f64,
+    upper: f64,
+    page: f64,
 }
 
-thread_local! {
-    /// One entry for each view with a restore on its way, however often it
-    /// is rebuilt before its next frame.
-    static WAITING: RefCell<Vec<Waiting>> = const { RefCell::new(Vec::new()) };
-}
+impl Bar {
+    fn of(a: &gtk::Adjustment) -> Bar {
+        Bar {
+            at: a.value(),
+            upper: a.upper(),
+            page: a.page_size(),
+        }
+    }
 
-fn waiting<T>(root: &gtk::Widget, f: impl FnOnce(&mut Waiting) -> T) -> Option<T> {
-    WAITING.with(|all| {
-        let mut all = all.borrow_mut();
-        all.retain(|w| w.root.upgrade().is_some());
-        all.iter_mut()
-            .find(|w| w.root.upgrade().as_ref() == Some(root))
-            .map(f)
-    })
+    /// Puts a new scroller where the one it replaces was. It has no size
+    /// yet: it takes the old one's until it is laid out, which keeps `at`.
+    fn put(self, a: &gtk::Adjustment) {
+        if a.value() != self.at {
+            let (step, page) = (a.step_increment(), a.page_increment());
+            a.configure(self.at, 0.0, self.upper, step, page, self.page);
+        }
+    }
 }
 
 /// The widget in the window that `w` is in with the keyboard on it.
@@ -354,17 +361,18 @@ pub fn unfocus(w: &impl IsA<gtk::Widget>) {
 }
 
 impl Place {
-    /// Remembers it, and moves the keyboard to `rest` so that losing the
-    /// focused row does not scroll the list to another one, or hand its
-    /// keys to one.
+    /// Remembers it, and moves the keyboard to `rest` (or to nothing) so
+    /// that losing the focused row does not scroll the list to another one,
+    /// or hand its keys to one.
     pub fn of(root: &impl IsA<gtk::Widget>, rest: Option<&gtk::Widget>) -> Place {
         let root: gtk::Widget = root.clone().upcast();
-        // Rebuilt again before it was drawn: the user is where they were
-        // before the first time.
-        let before = waiting(&root, |w| w.place.take()).flatten();
-        let on = focus_of(&root);
-        let at_rest = on.is_none() || on.as_ref() == rest;
-        let focus = on.filter(|f| f.is_ancestor(&root));
+        // An entry goes by its own name, not by that of the text inside it.
+        let focus = focus_of(&root)
+            .and_then(|f| match f.is::<gtk::Text>() {
+                true => f.parent(),
+                false => Some(f),
+            })
+            .filter(|f| f.is_ancestor(&root));
         if focus.is_some() {
             match rest {
                 Some(r) => {
@@ -373,92 +381,98 @@ impl Place {
                 None => unfocus(&root),
             }
         }
-        let focused = focus.map(|f| f.widget_name().to_string());
-        match before {
-            Some(before) => Place {
-                focused: focused.or(before.focused.filter(|_| at_rest)),
-                ..before
-            },
-            None => Place {
-                scrolled: scrollers(&root)
-                    .iter()
-                    .map(|s| s.vadjustment().value())
-                    .collect(),
-                root,
-                rest: rest.cloned(),
-                focused,
-            },
+        Place {
+            scrolled: scrollers(&root)
+                .into_iter()
+                .map(|(key, s)| {
+                    let bars = [Bar::of(&s.hadjustment()), Bar::of(&s.vadjustment())];
+                    (key, bars)
+                })
+                .collect(),
+            // Only a name `named` gave says which card it is about.
+            focused: focus
+                .map(|f| f.widget_name().to_string())
+                .filter(|n| n.contains(':')),
+            root,
         }
     }
 
-    /// Goes back to it once the new widgets have their sizes.
+    /// Goes back to it, before another key can arrive.
     pub fn restore(self) {
-        let root = self.root.clone();
-        let mut place = Some(self);
-        waiting(&root, |w| {
-            w.frames = 0;
-            w.place = place.take();
-        });
-        if place.is_none() {
-            return;
-        }
-        WAITING.with(|all| {
-            all.borrow_mut().push(Waiting {
-                root: root.downgrade(),
-                place,
-                frames: 0,
-            });
-        });
-        root.add_tick_callback(|root, _| {
-            let ready = waiting(root, |w| {
-                w.frames += 1;
-                w.frames >= 2
-            });
-            if ready == Some(false) {
-                return glib::ControlFlow::Continue;
-            }
-            let place = waiting(root, |w| w.place.take()).flatten();
-            WAITING.with(|all| {
-                all.borrow_mut()
-                    .retain(|w| w.root.upgrade().as_ref() != Some(root));
-            });
-            if let Some(place) = place {
-                place.go();
-            }
-            glib::ControlFlow::Break
-        });
-    }
-
-    fn go(self) {
-        // Not when the user has put the keyboard somewhere else meanwhile.
-        let on = focus_of(&self.root);
-        let at_rest = on.is_none() || on == self.rest;
-        if let Some(name) = self
-            .focused
-            .as_deref()
-            .filter(|n| at_rest && n.contains(':'))
-        {
-            let mut found = None;
-            each(&self.root, &mut |w| {
-                if found.is_none() && w.widget_name() == name {
-                    found = Some(w.clone());
-                }
-            });
-            if let Some(w) = found {
-                w.grab_focus();
+        for (key, s) in scrollers(&self.root) {
+            if let Some([h, v]) = self.scrolled.get(&key) {
+                h.put(&s.hadjustment());
+                v.put(&s.vadjustment());
             }
         }
-        let now = scrollers(&self.root);
-        if now.len() == self.scrolled.len() {
-            for (s, at) in now.iter().zip(&self.scrolled) {
-                s.vadjustment().set_value(*at);
+        let Some(name) = self.focused else { return };
+        let mut found = None;
+        each(&self.root, &mut |w| {
+            if found.is_none() && w.widget_name() == name {
+                found = Some(w.clone());
             }
+        });
+        if let Some(w) = found {
+            focus_in_place(&w);
         }
     }
 }
 
+/// Puts the keyboard on `w`, just made, without scrolling to it: until it is
+/// laid out, GTK takes it to be at the top of the list.
+fn focus_in_place(w: &gtk::Widget) {
+    let grab = |w: &gtk::Widget| match w.downcast_ref::<gtk::Entry>() {
+        Some(e) => e.grab_focus_without_selecting(),
+        None => w.grab_focus(),
+    };
+    let view = w
+        .ancestor(gtk::Viewport::static_type())
+        .and_downcast::<gtk::Viewport>();
+    let Some(view) = view else {
+        grab(w);
+        return;
+    };
+    view.set_scroll_to_focus(false);
+    grab(w);
+    let (on, laid_out) = (w.downgrade(), Cell::new(false));
+    // Runs before the layout of each frame, so the second time it is done.
+    view.add_tick_callback(move |view, _| {
+        if !laid_out.replace(true) {
+            return glib::ControlFlow::Continue;
+        }
+        view.set_scroll_to_focus(true);
+        // An arrow key has moved it on meanwhile.
+        if let Some(now) = focus_of(view)
+            && now.is_ancestor(view)
+            && on.upgrade().is_some_and(|on| on != now)
+        {
+            view.scroll_to(&now, None);
+        }
+        glib::ControlFlow::Break
+    });
+}
+
+/// Enter or Space on the button the keyboard is on presses it at once,
+/// where GTK first shows it going down for a quarter of a second and a
+/// redraw in that time takes the press with it. A held key presses it once.
+/// Returns whether the key was that.
+pub fn press_button(w: &impl IsA<gtk::Widget>, key: gtk::gdk::Key, fresh: bool) -> bool {
+    use gtk::gdk::Key;
+    if !matches!(key, Key::Return | Key::KP_Enter | Key::space) {
+        return false;
+    }
+    let Some(b) = focus_of(w).and_downcast::<gtk::Button>() else {
+        return false;
+    };
+    if fresh {
+        b.emit_clicked();
+    }
+    true
+}
+
 /// The name a card's row goes by, so the keyboard finds it again after the
-/// list is rebuilt.
+/// list is rebuilt. A button goes by "press" and all it does: the keyboard
+/// never comes back to one that would do something else.
 pub fn named(w: &impl IsA<gtk::Widget>, what: &str, uuid: &str) {
     w.as_ref().set_widget_name(&format!("{what}:{uuid}"));
 }

@@ -187,6 +187,9 @@ impl Drawer {
                 d.shelf.close(Close::Escape);
                 return glib::Propagation::Stop;
             }
+            if ui::press_button(d.shelf.window(), press.key, press.fresh) {
+                return glib::Propagation::Stop;
+            }
             use gtk::gdk::Key;
             let step = match press.key {
                 Key::Down | Key::KP_Down | Key::j => Some(1),

@@ -155,9 +155,11 @@ next shown, the Board's hidden face included. A reread that found nothing new
 redraws nothing until the minute turns, a card in a lane keeps its widget
 while it says the same, and the open card is drawn again only when it, its
 note or a card it names has changed, so text selected in it stays selected.
-A redraw keeps each list's scroll and the row or button the keyboard is on
-(`ui::Place`). When that one is gone the keyboard is on nothing: the key meant
-for it must not reach the next one. What pulses does so only while it is on screen, on one timer
+A redraw keeps each list's scroll, sideways too, and puts the keyboard back on
+the row or button it was on before another key can arrive (`ui::Place`). A
+button is that one only while it would still do the same. When it is gone the
+keyboard is on nothing: the key meant for it must not reach the next one. What
+pulses does so only while it is on screen, on one timer
 about eight times a second (`ui::pulse`), so a started task does not hold the
 window at the display's frame rate.
 
@@ -775,7 +777,7 @@ it; the keys work while the pane is open and nothing is being typed.
 | `t` | Add the hands tag, or drop it. Handing over an open decision hands over the choice: the decision tag goes too, with a visit that says so |
 | `e` | Edit the note in place |
 | `y` | Copy the short uuid |
-| Enter | On a decision with a pick: take the pick. On a button: press it. It waits half a second after the card opens, changes or sends something, so a second press never rules |
+| Enter | On a decision with a pick: take the pick. On a button: press it, at once, so that a redraw cannot swallow it. It waits half a second after the card opens, changes or sends something, so a second press never rules |
 | `k` | On a card with heads-ups: keep its agent's picks |
 | `a` `b` `c`, `o` | On a decision: rule with that option, or in your own words |
 

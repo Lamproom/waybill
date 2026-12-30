@@ -359,10 +359,9 @@ impl Shell {
         shell
     }
 
-    /// The keyboard is on a button, which Enter presses.
-    fn on_a_button(&self) -> bool {
-        gtk::prelude::RootExt::focus(&self.window)
-            .is_some_and(|w| w.is::<gtk::Button>() || w.is::<gtk::CheckButton>())
+    /// The keyboard is on a box to tick, which Enter ticks.
+    fn on_a_check(&self) -> bool {
+        ui::focus_of(&self.page).is_some_and(|w| w.is::<gtk::CheckButton>())
     }
 
     /// Takes the keyboard off whatever had it: to the pane while one is
@@ -383,7 +382,12 @@ impl Shell {
 
     /// Whether what Enter would do is still too new for it.
     fn unsettled(&self) -> bool {
-        self.since.get().elapsed() < PICK_REST
+        let turned = self.now.turned().filter(|_| self.tab.get() == Tab::Now);
+        self.since
+            .get()
+            .max(turned.unwrap_or(self.since.get()))
+            .elapsed()
+            < PICK_REST
     }
 
     /// The drawers' shared keys (bar-anchor's `keys`): Esc steps back out
@@ -453,12 +457,15 @@ impl Shell {
         if press.in_entry {
             return glib::Propagation::Proceed;
         }
+        if ui::press_button(&self.page, press.key, press.fresh) {
+            return stop;
+        }
         let ch = if matches!(press.key, gdk::Key::Return | gdk::Key::KP_Enter) {
             // Enter presses the button the keyboard is on. It rules only
             // from the pane itself, once per press, and not with the same
             // press (or a second one) that opened the card, sent a line or
             // took the pick before this one.
-            if !press.fresh || self.on_a_button() || self.unsettled() {
+            if !press.fresh || self.on_a_check() || self.unsettled() {
                 return glib::Propagation::Proceed;
             }
             Some(say::PICK_KEY)

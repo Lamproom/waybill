@@ -137,6 +137,7 @@ impl LinesView {
                 .child(&rail.area)
                 .build();
             scroll.set_min_content_height(h);
+            ui::named(&scroll, "rail", &line.name);
             panel.append(&scroll);
             if line.cols >= 4 {
                 self.wide.append(&panel);

@@ -648,6 +648,7 @@ fn row(
                 act.set_label("Send");
             }
             act.set_tooltip_text(Some("Copy the line that sets a new session to work here"));
+            ui::named(&act, "press", &format!("send:{}", g.project));
             let (tx, root, p, trusted) = (tx.clone(), root.clone(), g.project.clone(), g.trusted);
             act.connect_clicked(move |_| send(&root, &tx, &p, trusted));
         }
@@ -667,6 +668,7 @@ fn row(
                 })
                 .collect();
             act.set_tooltip_text(Some(&tip.join("\n")));
+            ui::named(&act, "press", &format!("take:{}", tip.join("/")));
             let (tx, picks) = (tx.clone(), g.picks.clone());
             act.connect_clicked(move |_| {
                 for p in &picks {
