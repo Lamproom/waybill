@@ -5,6 +5,7 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.nathanielinman.waybill.ui.Status
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -62,7 +63,9 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     private suspend fun followDesk(api: Api) {
         while (true) {
-            val after = _state.value.screen?.version
+            // The desk holds an answer until there is news. While it is said to
+            // be away, or not to take this phone, the answer itself is the news.
+            val after = _state.value.takeIf { it.status.away == null && !it.unpaired }?.screen?.version
             try {
                 val screen = api.ask { screen(after) }
                 if (screen.version != after) {
@@ -92,7 +95,8 @@ class Model(app: Application) : AndroidViewModel(app) {
             } catch (e: ApiError) {
                 away(e.message ?: "The desk said no.")
                 if (e.status == 401) {
-                    _state.update { it.copy(unpaired = true) }
+                    // The pair screen says why it is there, not what failed before.
+                    _state.update { it.copy(unpaired = true, status = it.status.copy(problem = null)) }
                     return
                 }
                 delay(10_000)
@@ -179,14 +183,17 @@ class Model(app: Application) : AndroidViewModel(app) {
                 var went = true
                 try {
                     for ((text, card) in words) sayOne(api, text, card)
-                    Watch.now(ctx)
                 } catch (e: Exception) {
                     went = false
-                    _state.update { it.copy(status = it.status.copy(problem = e.message ?: "That did not work.")) }
+                    // A desk that is not there is a problem only until it is.
+                    if (e is IOException && e !is ApiError) away(e.message ?: "Can't reach the desk.")
+                    else _state.update { it.copy(status = it.status.copy(problem = e.message ?: "That did not work.", away = null)) }
                 } finally {
                     sending -= words.toSet()
                 }
-                _state.update { it.copy(status = it.status.copy(busy = false)) }
+                // After a failure too: the desk may have done some of it.
+                Watch.now(ctx)
+                _state.update { it.copy(status = it.status.copy(busy = sending.isNotEmpty())) }
                 done(went)
             }
         }
@@ -220,8 +227,9 @@ class Model(app: Application) : AndroidViewModel(app) {
         if (closes && _state.value.openCard == card) open(null)
     }
 
+    /** Why something else was refused stays: this is not its answer. */
     private fun did(said: Said) =
-        _state.update { it.copy(status = it.status.copy(problem = null, line = said.result ?: said.said)) }
+        _state.update { it.copy(status = it.status.copy(away = null, line = said.result ?: said.said)) }
 
     /** A `waybill://pair` link from the camera, a page or another app: it waits for a yes. */
     fun propose(link: String) {

@@ -303,6 +303,110 @@ class DeskTest {
         assertEquals(listOf("start", "stop", "start"), did.toList())
     }
 
+    /** Start's answer is lost, somebody else stops the card, and Start is pressed again. */
+    @Test
+    fun anActionSaidAgainAfterTheCardMovedIsDoneAgain() {
+        val answers = mutableMapOf<String, String>()
+        val did = mutableListOf<String>()
+        var lose = true
+        val card = Fixtures.screen.snapshot.cards.first { it.lane == "ready" }
+        fun at(v: Long, lane: String) = Fixtures.screen.let { s ->
+            wireJson.encodeToString(Screen.serializer(), s.copy(version = v, snapshot = s.snapshot.copy(cards = listOf(card.copy(lane = lane)))))
+        }
+        var shown = 1L to "ready"
+        val d = desk { path, body ->
+            if (path != "/v1/say") {
+                if ("after=${shown.first}" in path) Thread.sleep(300)
+                return@desk 200 to at(shown.first, shown.second)
+            }
+            val id = Regex("\"id\":\"([^\"]+)").find(body)!!.groupValues[1]
+            val a = answers.getOrPut(id) { did += "start"; """{"said":"Start it","result":"Started"}""" }
+            if (lose) null else 200 to a
+        }
+        Store.pair(app, d.pairing)
+        val m = Model(app)
+        scope.launch { m.follow() }
+        run(3_000) { m.state.value.screen != null }
+        var went: Boolean? = null
+        m.say("start", card.uuid) { went = it }
+        run(3_000) { went != null }
+        lose = false
+        for (next in listOf(2L to "doing", 3L to "ready")) {
+            shown = next
+            run(3_000) { m.state.value.screen?.version == next.first }
+        }
+        went = null
+        m.say("start", card.uuid) { went = it }
+        run(3_000) { went != null }
+        assertEquals(listOf("start", "start"), did)
+    }
+
+    /** One press goes wrong and another right after it goes through: each has its own answer. */
+    @Test
+    fun anotherAnswerDoesNotHideARefusal() {
+        val second = java.util.concurrent.CountDownLatch(1)
+        val d = desk { _, body ->
+            if ("\"u1\"" in body) 422 to """{"error":"\"Card one\" is already started"}"""
+            else { second.await(); 200 to """{"said":"Start it","result":"Started"}""" }
+        }
+        Store.pair(app, d.pairing)
+        val m = Model(app)
+        val went = mutableListOf<Boolean>()
+        m.say("start", "u1") { went += it }
+        m.say("start", "u2") { went += it }
+        run(3_000) { went.size == 1 }
+        assertTrue(m.state.value.status.busy)
+        second.countDown()
+        run(3_000) { went.size == 2 }
+        assertEquals("\"Card one\" is already started", m.state.value.status.wrong)
+        assertFalse(m.state.value.status.busy)
+    }
+
+    /** The desk goes, a press fails, the desk is back and has nothing new: it holds the answer. */
+    @Test
+    fun aDeskThatIsBackIsNotSaidToBeAway() {
+        var down = false
+        val d = desk { path, _ ->
+            when {
+                down -> null
+                "after" in path -> { Thread.sleep(6_000); 200 to screen(1) }
+                else -> 200 to screen(1)
+            }
+        }
+        Store.pair(app, d.pairing)
+        val m = Model(app)
+        val first = scope.launch { m.follow() }
+        run(3_000) { m.state.value.screen != null }
+        first.cancel()
+        down = true
+        scope.launch { m.follow() }
+        var went: Boolean? = null
+        m.say("done", "u1") { went = it }
+        run(3_000) { went != null && m.state.value.status.wrong != null }
+        assertNotNull(m.state.value.status.wrong)
+        down = false
+        main.idleFor(Duration.ofSeconds(6))
+        run(3_000) { m.state.value.status.wrong == null }
+        assertNull(m.state.value.status.wrong)
+    }
+
+    /** "Take all" stopped halfway: what was ruled must not stay in the notifications. */
+    @Test
+    fun aBatchThatIsHalfDoneIsLookedAt() {
+        val d = desk { path, body ->
+            when {
+                path == "/v1/glance" -> 200 to glance(Fixtures.glance)
+                "\"u2\"" in body -> 422 to """{"error":"no"}"""
+                else -> 200 to """{"said":"x","result":"Ruled: x"}"""
+            }
+        }
+        Store.pair(app, d.pairing)
+        val m = Model(app)
+        m.sayAll(listOf("rule A" to "u1", "rule B" to "u2"))
+        run(3_000) { d.hits.any { "glance" in it } }
+        assertTrue("${d.hits}", d.hits.any { "glance" in it })
+    }
+
     // ---- the widget and the tile
 
     private fun widget(): Pair<Int, () -> android.view.View> {

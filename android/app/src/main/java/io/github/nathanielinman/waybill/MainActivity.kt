@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
             WaybillTheme(if (screen != null) Colors.from(screen.palette, screen.projects, screen.outcomes) else Colors.default) {
                 when {
                     proposed != null -> ConfirmPair(proposed, st.pairing, { done -> model.pair(proposed, done) }, model::dismiss)
-                    st.pairing == null || st.unpaired -> PairScreen(model, st.status.wrong.takeIf { st.unpaired })
+                    st.pairing == null || st.unpaired -> PairScreen(model, st.status.wrong)
                     screen == null -> Waiting(st.status.wrong)
                     else -> Shell(
                         screen = screen,
@@ -175,12 +175,12 @@ fun ConfirmPair(proposed: Pairing, now: Pairing?, pair: ((String?) -> Unit) -> U
     }
 }
 
-/** Pair with the desk through the link `waybill pair` shows; [why] when it has to be done again. */
+/** Pair with the desk through the link `waybill pair` shows; [why] when that failed or has to be done again. */
 @Composable
 fun PairScreen(model: Model?, why: String? = null) {
     val c = LocalColors.current
     var link by remember { mutableStateOf("") }
-    var problem by remember { mutableStateOf(why) }
+    var problem by remember(why) { mutableStateOf(why) }
     Column(
         Modifier.fillMaxSize().background(c.panel).windowInsetsPadding(WindowInsets.safeDrawing).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
