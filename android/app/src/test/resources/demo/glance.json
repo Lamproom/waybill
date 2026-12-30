@@ -384,5 +384,16 @@
       "Round half to even",
       "Give the odd cent to the largest line"
     ]
+  },
+  "tint": {
+    "lamp": "#ebcb8bff",
+    "warn": "#ebcb8bff",
+    "bad": "#ea858eff",
+    "ok": "#a3be8cff",
+    "fg": "#c5c8c6ff",
+    "bright": "#eceeedff",
+    "dim": "#9ea6b2ff",
+    "panel": "#1e2024ff",
+    "tile": "#2a2d32ff"
   }
 }

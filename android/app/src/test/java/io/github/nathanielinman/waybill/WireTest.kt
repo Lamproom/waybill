@@ -96,4 +96,25 @@ class WireTest {
         assertEquals("visit tried it", offer.with(" tried it "))
         assertEquals("done", Offer(label = "Done", words = "done", group = "act").with(""))
     }
+
+    /** The widget said "calm" for days while the desk was off. */
+    @Test
+    fun anOldGlanceIsNotTrusted() {
+        val at = 1_767_000_000_000L
+        val minute = 60_000L
+        assertEquals(null, Freshness.of(at, null, at + 20 * minute).problem)
+        assertNotNull(Freshness.of(at, null, at + 60 * minute).problem)
+        assertEquals("Can't reach the desk", Freshness.of(at, "Can't reach the desk", at + minute).problem)
+        assertTrue(Freshness.trouble(ApiError(401, "no")).contains("pair it again"))
+        // Never answered: there is no time to show, whatever went wrong.
+        assertEquals(Freshness(null, null), Freshness.of(0, null, at))
+    }
+
+    @Test
+    fun theGlanceCarriesTheDesksColors() {
+        val tint = Fixtures.glance.tint
+        assertEquals(tint.warn, tint.lamp)
+        listOf(tint.lamp, tint.bad, tint.ok, tint.fg, tint.bright, tint.dim, tint.panel, tint.tile)
+            .forEach { assertTrue(it, Regex("#[0-9a-f]{6}([0-9a-f]{2})?").matches(it)) }
+    }
 }

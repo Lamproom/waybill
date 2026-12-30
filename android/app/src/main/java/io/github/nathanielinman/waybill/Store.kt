@@ -14,6 +14,8 @@ object Store {
     private const val SEEN = "seen"
     private const val LAST_LOOK = "last_look"
     private const val GLANCE = "glance"
+    private const val GLANCE_AT = "glance_at"
+    private const val TROUBLE = "trouble"
 
     private fun prefs(ctx: Context): SharedPreferences =
         ctx.applicationContext.getSharedPreferences("waybill", Context.MODE_PRIVATE)
@@ -30,6 +32,8 @@ object Store {
         putString(TOKEN, pairing.token)
         remove(SEEN)
         remove(GLANCE)
+        remove(GLANCE_AT)
+        remove(TROUBLE)
     }
 
     /** The decisions and alarms a notification has already been shown for. */
@@ -46,6 +50,53 @@ object Store {
     fun glance(ctx: Context): Glance? =
         prefs(ctx).getString(GLANCE, null)?.let { runCatching { wireJson.decodeFromString<Glance>(it) }.getOrNull() }
 
-    fun setGlance(ctx: Context, g: Glance) =
-        prefs(ctx).edit { putString(GLANCE, wireJson.encodeToString(Glance.serializer(), g)) }
+    fun setGlance(ctx: Context, g: Glance, at: Long = System.currentTimeMillis()) = prefs(ctx).edit {
+        putString(GLANCE, wireJson.encodeToString(Glance.serializer(), g))
+        putLong(GLANCE_AT, at)
+        remove(TROUBLE)
+    }
+
+    /** When the desk last answered, in milliseconds; 0 for never. */
+    fun glanceAt(ctx: Context): Long = prefs(ctx).getLong(GLANCE_AT, 0)
+
+    /** Why the last look at the desk got no answer; null when it did. */
+    fun trouble(ctx: Context): String? = prefs(ctx).getString(TROUBLE, null)
+
+    fun setTrouble(ctx: Context, why: String) = prefs(ctx).edit { putString(TROUBLE, why) }
+}
+
+/**
+ * How far to trust the last glance. The lamp on the home screen must not
+ * say "calm" for a desk nobody has heard from.
+ */
+data class Freshness(
+    /** "14:05", or "Tue 14:05" on another day; null before the first answer. */
+    val asOf: String?,
+    /** What is wrong, in a few words; null while the glance can be trusted. */
+    val problem: String?,
+) {
+    companion object {
+        /** Three looks missed: Android runs them 15 minutes apart, loosely. */
+        const val OLD = 50 * 60_000L
+
+        fun of(ctx: Context, now: Long = System.currentTimeMillis()): Freshness =
+            of(Store.glanceAt(ctx), Store.trouble(ctx), now)
+
+        fun of(at: Long, trouble: String?, now: Long): Freshness {
+            if (at == 0L) return Freshness(null, trouble)
+            val zone = java.time.ZoneId.systemDefault()
+            val then = java.time.Instant.ofEpochMilli(at).atZone(zone)
+            val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+            val pattern = if (then.toLocalDate() == today) "HH:mm" else "EEE HH:mm"
+            val asOf = then.format(java.time.format.DateTimeFormatter.ofPattern(pattern))
+            return Freshness(asOf, trouble ?: "No news from the desk".takeIf { now - at > OLD })
+        }
+
+        /** What a failed look says about the desk. */
+        fun trouble(e: Throwable): String = when {
+            e is ApiError && e.status == 401 -> "The desk refused this phone: pair it again"
+            e is ApiError -> "The desk answered with an error"
+            else -> "Can't reach the desk"
+        }
+    }
 }

@@ -6,8 +6,11 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
+import androidx.compose.ui.graphics.toArgb
 
 /**
  * The drawer on the home screen: the lamp, the headline, the top of your
@@ -36,22 +39,28 @@ class WidgetProvider : AppWidgetProvider() {
             )
             v.setOnClickPendingIntent(R.id.widget, open)
             val g = Store.glance(ctx)
+            val fresh = Freshness.of(ctx)
             if (g == null) {
                 v.setTextViewText(R.id.count, "")
-                v.setTextViewText(R.id.headline, if (Store.pairing(ctx) == null) "Open Waybill to pair it with your desk." else "Waiting for the desk…")
+                v.setTextViewText(R.id.headline, when {
+                    Store.pairing(ctx) == null -> "Open Waybill to pair it with your desk."
+                    else -> fresh.problem?.let { "$it." } ?: "Waiting for the desk…"
+                })
                 ROWS.forEach { v.setViewVisibility(it, View.GONE) }
                 return v
             }
-            val lamp = when (g.lamp.state) {
-                "needs-you" -> 0xffebcb8b
-                "alarm", "error" -> 0xffbf616a
-                else -> 0xff7c838e
-            }.toInt()
+            val tint = g.tint
+            // A desk nobody has heard from lights no lamp.
+            val lamp = hex(if (fresh.problem == null) tint.lamp else tint.dim).toArgb()
+            paint(v, tint)
             v.setTextColor(R.id.lamp, lamp)
             v.setTextViewText(R.id.counts, "${g.counts.ready} ready · ${g.counts.doing} doing")
             v.setTextViewText(R.id.count, g.counts.yours.toString())
             v.setTextColor(R.id.count, lamp)
-            v.setTextViewText(R.id.headline, listOfNotNull(g.headline.broke, g.headline.count, g.headline.holding).joinToString(" "))
+            v.setTextViewText(R.id.headline, 
+                fresh.problem?.let { "$it. As of ${fresh.asOf}:" + " ${g.headline.count}" }
+                    ?: listOfNotNull(g.headline.broke, g.headline.count, g.headline.holding).joinToString(" "),
+            )
             val rows = g.alarms.map { "! ${it.title}" } +
                 g.decisions.map { "◆ ${it.title}" } +
                 g.rest.map { if (it.frees.isNotEmpty()) "${it.frees.size} ${it.title}" else "■ ${it.title}" }
@@ -62,10 +71,26 @@ class WidgetProvider : AppWidgetProvider() {
             }
             v.setTextViewText(
                 R.id.today,
-                "${g.counts.done} finished today, ${g.done_week} this week" +
+                "${fresh.asOf} · ${g.counts.done} finished today, ${g.done_week} this week" +
                     if (g.dropped_week > 0) ", ${g.dropped_week} dropped" else "",
             )
             return v
+        }
+
+        /** The desk's own colors, as of the last glance. */
+        private fun paint(v: RemoteViews, tint: Tint) {
+            v.setTextColor(R.id.brand, hex(tint.bright).toArgb())
+            v.setTextColor(R.id.counts, hex(tint.dim).toArgb())
+            v.setTextColor(R.id.headline, hex(tint.fg).toArgb())
+            v.setTextColor(R.id.today, hex(tint.ok).toArgb())
+            ROWS.forEach { v.setTextColor(it, hex(tint.bright).toArgb()) }
+            // Older Android can't tint a background here: it keeps the layout's.
+            if (Build.VERSION.SDK_INT >= 31) {
+                v.setColorStateList(R.id.widget, "setBackgroundTintList", ColorStateList.valueOf(hex(tint.panel).toArgb()))
+                ROWS.forEach {
+                    v.setColorStateList(it, "setBackgroundTintList", ColorStateList.valueOf(hex(tint.tile).toArgb()))
+                }
+            }
         }
     }
 }

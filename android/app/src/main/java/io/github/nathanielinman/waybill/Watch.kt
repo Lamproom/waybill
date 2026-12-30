@@ -7,20 +7,20 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
-import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -32,11 +32,17 @@ class Watch(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, param
 
     override suspend fun doWork(): Result {
         val pairing = Store.pairing(applicationContext) ?: return Result.success()
-        val glance = runCatching { withContext(Dispatchers.IO) { Api(pairing).glance() } }.getOrNull()
-            ?: return Result.success()
-        Store.setGlance(applicationContext, glance)
-        // A list that could not be read says nothing about what is settled.
-        if (glance.lamp.state != "error") Notices.show(applicationContext, glance)
+        runCatching { withContext(Dispatchers.IO) { Api(pairing).glance() } }
+            .onSuccess { glance ->
+                Store.setGlance(applicationContext, glance)
+                // A list that could not be read says nothing about what is settled.
+                if (glance.lamp.state != "error") Notices.show(applicationContext, glance)
+            }
+            .onFailure {
+                // Replaced by a newer look, which will say for itself.
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                Store.setTrouble(applicationContext, Freshness.trouble(it))
+            }
         WidgetProvider.update(applicationContext)
         LampTile.refresh(applicationContext)
         return Result.success()
@@ -46,17 +52,19 @@ class Watch(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, param
         private const val PERIODIC = "watch"
         private const val ONCE = "watch-now"
 
-        private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-
-        /** Every 15 minutes, the shortest Android allows. */
+        /**
+         * Every 15 minutes, the shortest Android allows. Without a network
+         * too: the widget then says the desk is out of reach. UPDATE, so an
+         * install that still waits for a network stops doing so.
+         */
         fun schedule(ctx: Context) {
-            val req = PeriodicWorkRequestBuilder<Watch>(15, TimeUnit.MINUTES).setConstraints(online).build()
-            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, req)
+            val req = PeriodicWorkRequestBuilder<Watch>(15, TimeUnit.MINUTES).build()
+            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, req)
         }
 
         /** Right away, after something changed from this phone. */
         fun now(ctx: Context) {
-            val req = OneTimeWorkRequestBuilder<Watch>().setConstraints(online).build()
+            val req = OneTimeWorkRequestBuilder<Watch>().build()
             WorkManager.getInstance(ctx).enqueueUniqueWork(ONCE, ExistingWorkPolicy.REPLACE, req)
         }
     }
@@ -69,6 +77,7 @@ object Notices {
     const val EXTRA_CARD = "card"
     const val EXTRA_WORDS = "words"
     const val EXTRA_NOTICE = "notice"
+    const val EXTRA_ID = "id"
     const val REPLY = "reply"
 
     fun channels(ctx: Context) {
@@ -100,6 +109,7 @@ object Notices {
             .putExtra(EXTRA_CARD, uuid)
             .putExtra(EXTRA_WORDS, words)
             .putExtra(EXTRA_NOTICE, id(uuid))
+            .putExtra(EXTRA_ID, UUID.randomUUID().toString())
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
         return PendingIntent.getBroadcast(ctx, code, i, flags)
     }
@@ -114,7 +124,7 @@ object Notices {
         g.alarms.filter { it.uuid !in seen }.forEach { card ->
             val n = NotificationCompat.Builder(ctx, ALARMS)
                 .setSmallIcon(R.drawable.ic_lamp)
-                .setColor(0xffbf616a.toInt())
+                .setColor(hex(g.tint.bad).toArgb())
                 .setContentTitle("Something broke.")
                 .setContentText(card.title)
                 .setSubText(card.project)
@@ -129,7 +139,7 @@ object Notices {
             val options = g.options[card.uuid].orEmpty()
             val b = NotificationCompat.Builder(ctx, DECISIONS)
                 .setSmallIcon(R.drawable.ic_lamp)
-                .setColor(0xffebcb8b.toInt())
+                .setColor(hex(g.tint.warn).toArgb())
                 .setContentTitle(card.title)
                 .setContentText(options.joinToString(" · ").ifEmpty { "A decision waits on you." })
                 .setSubText(card.project)

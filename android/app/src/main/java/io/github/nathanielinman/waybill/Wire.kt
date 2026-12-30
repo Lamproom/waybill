@@ -337,7 +337,7 @@ data class RosterRow(
     val picks: List<Pick> = emptyList(),
     /** Forks its agents settled themselves, waiting to be looked over. */
     val heads_ups: Int = 0,
-    /** The verdict's chip: "Send Claude". */
+    /** The verdict's chip: "Send an agent". */
     val name: String,
     /** The line under its bar. */
     val counts: String = "",
@@ -444,6 +444,24 @@ data class Glance(
     val rest: List<Card> = emptyList(),
     val more: Int = 0,
     val options: Map<String, List<String>> = emptyMap(),
+    val tint: Tint = Tint(),
+)
+
+/**
+ * The desk's colors for what is drawn outside the app. A desk too old to
+ * send them gets the suite's usual ones.
+ */
+@Serializable
+data class Tint(
+    val lamp: String = "#7c838e",
+    val warn: String = "#ebcb8b",
+    val bad: String = "#bf616a",
+    val ok: String = "#a3be8c",
+    val fg: String = "#c5c8c6",
+    val bright: String = "#eceff4",
+    val dim: String = "#7c838e",
+    val panel: String = "#1d1f21",
+    val tile: String = "#282a2e",
 )
 
 @Serializable

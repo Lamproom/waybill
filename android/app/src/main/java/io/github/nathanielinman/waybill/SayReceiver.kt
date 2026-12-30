@@ -24,10 +24,13 @@ class SayReceiver : BroadcastReceiver() {
             words = "$words ${it.toString().trim()}"
         }
         val notice = intent.getIntExtra(Notices.EXTRA_NOTICE, 0)
+        // Made with the notification, so a second press after a lost answer
+        // is the same request; another ruling typed into it is not.
+        val id = UUID.nameUUIDFromBytes("${intent.getStringExtra(Notices.EXTRA_ID)} $words".toByteArray()).toString()
         val pairing = Store.pairing(ctx) ?: return
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
-            val result = runCatching { Api(pairing).say(words, card, UUID.randomUUID().toString()) }
+            val result = runCatching { Api(pairing).say(words, card, id) }
             withContext(Dispatchers.Main) {
                 result.onSuccess {
                     NotificationManagerCompat.from(ctx).cancel(notice)

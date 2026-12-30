@@ -16528,7 +16528,8 @@
       "picks_taken": 24,
       "picks_passed": 3
     },
-    "error": null
+    "error": null,
+    "next_due": 1829574000
   },
   "lamp": {
     "state": "needs-you",
@@ -16793,7 +16794,7 @@
         "picks": [],
         "heads_ups": 0,
         "trusted": false,
-        "name": "Send Claude",
+        "name": "Send an agent",
         "counts": "2 ready · +2 of yours",
         "go": "Work the atlas project: run `waybill next --project atlas`, finish what it hands you, and keep going until nothing is ready. When a fork is cheap to undo, take your pick and keep working: `waybill ask ID --proceed --pick ... --why ...` notes it for me to look over. Otherwise, file it with `waybill ask --pick` (the option you would take, with --why) and move on to the next ready task instead of asking me here."
       },
@@ -16813,7 +16814,7 @@
         "picks": [],
         "heads_ups": 0,
         "trusted": false,
-        "name": "Send Claude",
+        "name": "Send an agent",
         "counts": "1 ready · +2 of yours",
         "go": "Work the android project: run `waybill next --project android`, finish what it hands you, and keep going until nothing is ready. When a fork is cheap to undo, take your pick and keep working: `waybill ask ID --proceed --pick ... --why ...` notes it for me to look over. Otherwise, file it with `waybill ask --pick` (the option you would take, with --why) and move on to the next ready task instead of asking me here."
       },
@@ -16833,7 +16834,7 @@
         "picks": [],
         "heads_ups": 0,
         "trusted": false,
-        "name": "Send Claude",
+        "name": "Send an agent",
         "counts": "1 ready · +1 of yours",
         "go": "Work the homelab project: run `waybill next --project homelab`, finish what it hands you, and keep going until nothing is ready. When a fork is cheap to undo, take your pick and keep working: `waybill ask ID --proceed --pick ... --why ...` notes it for me to look over. Otherwise, file it with `waybill ask --pick` (the option you would take, with --why) and move on to the next ready task instead of asking me here."
       },
