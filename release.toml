@@ -10,3 +10,4 @@ notes_file = "docs/releases/{version}.md"
 extra_version_checks = [
   { file = "android/app/build.gradle.kts", regex = 'versionName = "([^"]+)"' },
 ]
+post_release = "tools/apk.sh"
