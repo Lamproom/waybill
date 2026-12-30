@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -60,8 +61,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // Only the launch itself: turning the phone must not run its link again.
-        if (savedInstanceState == null) handle(intent)
+        // Only the launch itself: neither turning the phone nor coming back
+        // from the recent apps must run its link again.
+        val again = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !again) handle(intent)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { model.follow() }
         }
@@ -104,7 +107,10 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // Opening the app brings the widget, the tile and notifications up to date.
         if (Store.pairing(this) != null) Watch.now(this)
-        if (Store.pairing(this) != null && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        // Android 13 is the first that asks.
+        if (Build.VERSION.SDK_INT >= 33 && Store.pairing(this) != null &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
     }

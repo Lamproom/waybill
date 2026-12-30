@@ -1,10 +1,5 @@
 package io.github.nathanielinman.waybill
 
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 import java.net.ConnectException
 import java.net.HttpURLConnection
@@ -13,6 +8,15 @@ import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLEncoder
 import java.net.UnknownHostException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** The desk answered with an error, in its own words. */
 class ApiError(val status: Int, message: String) : IOException(message)
@@ -29,8 +33,13 @@ class Ids(private val fresh: () -> String = { java.util.UUID.randomUUID().toStri
 
     fun of(text: String, card: String?): String = waiting.getOrPut(text to card, fresh)
 
+    /**
+     * An answer about a card moves it on: the same words said to it later
+     * mean it again ("start", "stop", "start"), so none of its ids is kept.
+     */
     fun answered(text: String, card: String?) {
         waiting.remove(text to card)
+        if (card != null) waiting.keys.removeAll { it.second == card }
     }
 }
 
@@ -64,6 +73,19 @@ data class Pairing(val url: String, val token: String) {
  * main thread.
  */
 class Api(private val pairing: Pairing) {
+    @Volatile
+    private var open: HttpURLConnection? = null
+
+    /**
+     * Runs a call off the main thread and hangs up when nobody waits for it
+     * any more, so that a long wait on the desk never holds up the next one.
+     */
+    suspend fun <T> ask(call: Api.() -> T): T = suspendCancellableCoroutine { cont ->
+        val io = CoroutineScope(Dispatchers.IO)
+        // Off the main thread too: hanging up on HTTPS writes to the network.
+        cont.invokeOnCancellation { io.launch { open?.disconnect() } }
+        io.launch { cont.resumeWith(runCatching { call() }) }
+    }
 
     fun hello(): Hello = wireJson.decodeFromString(get("/v1/hello"))
 
@@ -111,6 +133,7 @@ class Api(private val pairing: Pairing) {
     private fun call(method: String, path: String, body: String?, readTimeoutMs: Int): String {
         val url = URI(pairing.url + path).toURL()
         val conn = url.openConnection() as HttpURLConnection
+        open = conn
         try {
             conn.requestMethod = method
             conn.connectTimeout = 6_000

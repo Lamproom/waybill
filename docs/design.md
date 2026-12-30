@@ -923,10 +923,19 @@ Every field the outcomes added is optional on the phone's side, so an older
 phone reads a newer server; the `wire` number did not move.
 
 The phone keeps the last `Glance` with the time it came. The widget always
-shows that time. When a look at the desk fails, or 50 minutes pass without
-one, the widget and the tile stop showing the lamp's color and say so: out of
-reach, or that the desk refused the phone's token. Calm is never shown for a
-desk nobody has heard from.
+shows that time. When a look at the desk fails, the desk cannot read its list,
+or 50 minutes pass without a look, the widget and the tile stop showing the
+lamp's color and say so: out of reach, unreadable, or that the desk refused
+the phone's token. Calm is never shown for a desk nobody has heard from. The
+widget sets itself an alarm for those 50 minutes, one that wakes no sleeping
+phone.
+
+A press belongs to what the finger went down on. Every button that says
+something about a card is keyed by the card and the words, so a new screen
+that lands before the finger lifts loses the press and never moves it to
+another card. A swipe on the Board counts when it is let go, once. A decision
+asked again with other options gets a new notification in place of the old
+one, and an answer the desk did not take comes back in its notification.
 
 A `wire` number in each payload goes up when a change would break an
 older phone.

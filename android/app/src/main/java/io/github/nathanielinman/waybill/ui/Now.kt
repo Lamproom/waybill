@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -362,7 +363,7 @@ private fun QuickClicksCard(screen: Screen, acts: Acts) {
     Tile(border = c.violet.copy(alpha = 0.5f)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             T("◆ Quick Clicks", Type.tiny.copy(letterSpacing = 0.8.sp), c.violet, Modifier.weight(1f), bold = true)
-            if (n.quick.isNotEmpty()) {
+            if (n.quick.isNotEmpty()) key(n.quick) {
                 T(
                     "Approve all", Type.small, c.violet,
                     Modifier
@@ -393,21 +394,23 @@ private fun QuickClicksCard(screen: Screen, acts: Acts) {
                 "pick" -> "✓ ${item.option ?: card?.title.orEmpty()}"
                 else -> "✓ Keep: ${card?.title.orEmpty()}"
             }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(c.well)
-                    .border(1.dp, c.violet.copy(alpha = 0.4f), RoundedCornerShape(7.dp))
-                    .clickable {
-                        when (item.kind) {
-                            "pick" -> item.option?.let { acts.say("rule $it", item.uuid) }
-                            "heads_up" -> acts.say("keep", item.uuid)
+            key(item) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(c.well)
+                        .border(1.dp, c.violet.copy(alpha = 0.4f), RoundedCornerShape(7.dp))
+                        .clickable {
+                            when (item.kind) {
+                                "pick" -> item.option?.let { acts.say("rule $it", item.uuid) }
+                                "heads_up" -> acts.say("keep", item.uuid)
+                            }
                         }
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            ) {
-                T(label, Type.small, c.bright, lines = 1)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    T(label, Type.small, c.bright, lines = 1)
+                }
             }
         }
     }
@@ -457,13 +460,17 @@ fun NowView(screen: Screen, acts: Acts) {
             }
         } else {
             item {
-                HeroCard(
-                    screen = screen,
-                    hero = hero,
-                    hasNext = n.hero.size > 1,
-                    onSkip = { skipIdx = (skipIdx + 1) % n.hero.size },
-                    acts = acts,
-                )
+                // A press belongs to the move it was made on, here and below:
+                // when another takes its place under the finger, it is lost.
+                key(hero.kind, hero.uuid, hero.project, hero.option) {
+                    HeroCard(
+                        screen = screen,
+                        hero = hero,
+                        hasNext = n.hero.size > 1,
+                        onSkip = { skipIdx = (skipIdx + 1) % n.hero.size },
+                        acts = acts,
+                    )
+                }
             }
             if (hero.kind == "alarm" && n.stale.isNotEmpty()) {
                 val staleCard = screen.card(n.stale.first())
@@ -481,7 +488,7 @@ fun NowView(screen: Screen, acts: Acts) {
                                 T("✕ Crashed · ${staleCard.project}", Type.small, c.orange, bold = true)
                                 T(staleCard.title, Type.small, c.dim, lines = 1)
                             }
-                            ActionButton("Stop", c.orange) { acts.say("stop", staleCard.uuid) }
+                            key(staleCard.uuid) { ActionButton("Stop", c.orange) { acts.say("stop", staleCard.uuid) } }
                         }
                     }
                 }
@@ -494,14 +501,14 @@ fun NowView(screen: Screen, acts: Acts) {
             n.send.firstOrNull()?.let { top ->
                 item {
                     Box(Modifier.alpha(if (dimDeck) 0.5f else 1f)) {
-                        SendCard(screen, top, n.send.drop(1), acts)
+                        key(top.project) { SendCard(screen, top, n.send.drop(1), acts) }
                     }
                 }
             }
             n.hands.firstOrNull()?.let { topId ->
                 item {
                     Box(Modifier.alpha(if (dimDeck) 0.5f else 1f)) {
-                        HandsCard(screen, topId, acts)
+                        key(topId) { HandsCard(screen, topId, acts) }
                     }
                 }
             }

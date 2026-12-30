@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,7 +27,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material3.Text
 import io.github.nathanielinman.waybill.Card
 import io.github.nathanielinman.waybill.Headline
 import io.github.nathanielinman.waybill.LocalColors
@@ -64,15 +65,18 @@ fun Options(uuid: String, options: List<String>, acts: Acts, limit: Int = 4, pic
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         options.take(limit).forEach { option ->
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(1.dp, c.violet, RoundedCornerShape(8.dp))
-                    .background(c.violet.copy(alpha = if (option == pick) 0.3f else 0.08f))
-                    .clickable { acts.say("rule $option", uuid) }
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-            ) {
-                T(option, Type.small.copy(fontSize = 12.sp), c.bright, lines = 2)
+            // A press rules what the finger went down on, or nothing.
+            key(uuid, option) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(1.dp, c.violet, RoundedCornerShape(8.dp))
+                        .background(c.violet.copy(alpha = if (option == pick) 0.3f else 0.08f))
+                        .clickable { acts.say("rule $option", uuid) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                ) {
+                    T(option, Type.small.copy(fontSize = 12.sp), c.bright, lines = 2)
+                }
             }
         }
     }
@@ -93,15 +97,17 @@ fun HeadsUpButtons(card: Card, acts: Acts) {
             h.options.filter { it != h.pick }.map { "Overturn: $which$it" to h.overturn(it) }
         }
         choices.forEachIndexed { i, (label, words) ->
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(1.dp, c.violet, RoundedCornerShape(8.dp))
-                    .background(c.violet.copy(alpha = if (i == 0) 0.3f else 0.08f))
-                    .clickable { acts.say(words, card.uuid) }
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-            ) {
-                T(label, Type.small.copy(fontSize = 12.sp), c.bright, lines = 2)
+            key(card.uuid, label) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(1.dp, c.violet, RoundedCornerShape(8.dp))
+                        .background(c.violet.copy(alpha = if (i == 0) 0.3f else 0.08f))
+                        .clickable { acts.say(words, card.uuid) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                ) {
+                    T(label, Type.small.copy(fontSize = 12.sp), c.bright, lines = 2)
+                }
             }
         }
     }

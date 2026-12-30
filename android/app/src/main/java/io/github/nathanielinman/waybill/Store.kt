@@ -2,6 +2,7 @@ package io.github.nathanielinman.waybill
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
 
 /**
@@ -27,16 +28,23 @@ object Store {
         return Pairing(url, token)
     }
 
-    fun pair(ctx: Context, pairing: Pairing) = prefs(ctx).edit {
-        putString(URL, pairing.url)
-        putString(TOKEN, pairing.token)
-        remove(SEEN)
-        remove(GLANCE)
-        remove(GLANCE_AT)
-        remove(TROUBLE)
+    /** Pairs with a desk. Nothing the last one said stays, its notifications included. */
+    fun pair(ctx: Context, pairing: Pairing) {
+        prefs(ctx).edit {
+            putString(URL, pairing.url)
+            putString(TOKEN, pairing.token)
+            remove(SEEN)
+            remove(GLANCE)
+            remove(GLANCE_AT)
+            remove(TROUBLE)
+        }
+        NotificationManagerCompat.from(ctx).cancelAll()
     }
 
-    /** The decisions and alarms a notification has already been shown for. */
+    /**
+     * What a notification has already been shown for: an alarm by its uuid, a
+     * decision by its uuid and what it asked.
+     */
     fun seen(ctx: Context): Set<String> = prefs(ctx).getStringSet(SEEN, emptySet()) ?: emptySet()
 
     fun setSeen(ctx: Context, uuids: Set<String>) = prefs(ctx).edit { putStringSet(SEEN, uuids) }
@@ -79,6 +87,8 @@ data class Freshness(
         /** Three looks missed: Android runs them 15 minutes apart, loosely. */
         const val OLD = 50 * 60_000L
 
+        const val REFUSED = "The desk refused this phone: pair it again"
+
         fun of(ctx: Context, now: Long = System.currentTimeMillis()): Freshness =
             of(Store.glanceAt(ctx), Store.trouble(ctx), now)
 
@@ -94,7 +104,7 @@ data class Freshness(
 
         /** What a failed look says about the desk. */
         fun trouble(e: Throwable): String = when {
-            e is ApiError && e.status == 401 -> "The desk refused this phone: pair it again"
+            e is ApiError && e.status == 401 -> REFUSED
             e is ApiError -> "The desk answered with an error"
             else -> "Can't reach the desk"
         }

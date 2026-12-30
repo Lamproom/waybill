@@ -25,7 +25,10 @@ class LampTile : TileService() {
         } else if (fresh.problem != null) {
             // What waited then may not now, and calm then says nothing now.
             tile.state = Tile.STATE_INACTIVE
-            tile.subtitle = "desk away since ${fresh.asOf}"
+            tile.subtitle = when (fresh.problem) {
+                Freshness.REFUSED -> "pair it again"
+                else -> "no news since ${fresh.asOf}"
+            }
         } else {
             tile.state = if (g.lamp.state == "calm") Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
             tile.subtitle = when {

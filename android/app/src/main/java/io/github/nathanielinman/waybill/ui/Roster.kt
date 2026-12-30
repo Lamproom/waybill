@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -122,7 +123,7 @@ fun Roster(screen: Screen, acts: Acts) {
             T(r.tally, Type.small, c.dim, Modifier.padding(top = 8.dp).weight(1f), lines = 1)
         }
         val shown = if (all) r.rows else r.rows.take(FOLDED)
-        shown.forEach { RosterTile(screen, it, acts) }
+        shown.forEach { key(it.project, it.picks) { RosterTile(screen, it, acts) } }
         if (r.rows.size > FOLDED) {
             T(
                 if (all) "Show fewer" else "Show all ${r.rows.size}", Type.small, c.accent,

@@ -6,7 +6,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.nathanielinman.waybill.ui.Status
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,7 +15,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Everything the app shows, in one value. */
 data class UiState(
@@ -63,16 +61,19 @@ class Model(app: Application) : AndroidViewModel(app) {
         while (true) {
             val after = _state.value.screen?.version
             try {
-                val screen = withContext(Dispatchers.IO) { api.screen(after) }
+                val screen = api.ask { screen(after) }
                 if (screen.wire > WIRE) {
                     problem("The desk speaks a newer Waybill. Update this app.")
+                    delay(60_000)
                 } else if (screen.version != after) {
                     readAt = SystemClock.elapsedRealtime()
                     deskTime = screen.snapshot.now
                     _state.update { it.copy(screen = screen, unpaired = false, status = it.status.copy(problem = null)) }
                     refreshPage()
                 } else {
-                    _state.update { it.copy(status = it.status.copy(problem = null)) }
+                    _state.update { it.copy(unpaired = false, status = it.status.copy(problem = null)) }
+                    // Opened while the desk was away, the card has no buttons yet.
+                    if (_state.value.openCard != null && _state.value.page == null) refreshPage()
                 }
             } catch (e: CancellationException) {
                 // Left the screen, or paired again: not a problem to show.
@@ -131,7 +132,7 @@ class Model(app: Application) : AndroidViewModel(app) {
         val uuid = _state.value.openCard ?: return
         val api = api() ?: return
         viewModelScope.launch {
-            val page = runCatching { withContext(Dispatchers.IO) { api.page(uuid) } }.getOrNull()
+            val page = runCatching { api.ask { page(uuid) } }.getOrNull()
             if (page != null && _state.value.openCard == uuid) _state.update { it.copy(page = page) }
         }
     }
@@ -149,7 +150,7 @@ class Model(app: Application) : AndroidViewModel(app) {
     /** Several things one after another, up to the first that fails. */
     fun sayAll(words: List<Pair<String, String?>>, done: (Boolean) -> Unit = {}) {
         val api = api() ?: return done(false)
-        if (words.any { it in sending }) return
+        if (words.any { it in sending }) return done(false)
         sending += words
         _state.update { it.copy(status = it.status.copy(busy = true, line = null)) }
         viewModelScope.launch {
@@ -173,7 +174,7 @@ class Model(app: Application) : AndroidViewModel(app) {
     private suspend fun sayOne(api: Api, text: String, card: String?) {
         val id = ids.of(text, card)
         val said = try {
-            withContext(Dispatchers.IO) { api.say(text, card, id) }
+            api.ask { say(text, card, id) }
         } catch (e: ApiError) {
             // The desk refused, which is an answer.
             ids.answered(text, card)
@@ -182,7 +183,7 @@ class Model(app: Application) : AndroidViewModel(app) {
         when {
             said.view != null -> _state.update { it.copy(tab = said.view, openCard = null) }
             said.new != null -> {
-                val added = withContext(Dispatchers.IO) { api.add(said.new, "", "", mine = false, note = "", id = "$id-add") }
+                val added = api.ask { add(said.new, "", "", mine = false, note = "", id = "$id-add") }
                 _state.update { it.copy(status = Status(line = added.result ?: added.said)) }
                 ids.answered(text, card)
                 return
@@ -211,7 +212,7 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     fun pair(pairing: Pairing, done: (String?) -> Unit) {
         viewModelScope.launch {
-            val hello = runCatching { withContext(Dispatchers.IO) { Api(pairing).hello() } }
+            val hello = runCatching { Api(pairing).ask { hello() } }
             hello.onSuccess {
                 Store.pair(ctx, pairing)
                 _state.update { s ->

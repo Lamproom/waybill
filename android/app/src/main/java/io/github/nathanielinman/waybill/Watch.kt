@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
+import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -18,10 +19,10 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Looks at the desk now and then while the app is closed: the glance
@@ -31,12 +32,23 @@ import java.util.concurrent.TimeUnit
 class Watch(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result {
-        val pairing = Store.pairing(applicationContext) ?: return Result.success()
-        runCatching { withContext(Dispatchers.IO) { Api(pairing).glance() } }
+        // One look at a time: a slow one must not write over a newer one.
+        one.withLock { look() }
+        return Result.success()
+    }
+
+    private suspend fun look() {
+        val pairing = Store.pairing(applicationContext) ?: return
+        runCatching { Api(pairing).ask { glance() } }
             .onSuccess { glance ->
-                Store.setGlance(applicationContext, glance)
-                // A list that could not be read says nothing about what is settled.
-                if (glance.lamp.state != "error") Notices.show(applicationContext, glance)
+                // A list that could not be read says nothing about what waits
+                // or what is settled: what it last said stays, with the reason.
+                if (glance.lamp.state == "error") {
+                    Store.setTrouble(applicationContext, glance.lamp.why.trimEnd('.'))
+                } else {
+                    Store.setGlance(applicationContext, glance)
+                    Notices.show(applicationContext, glance)
+                }
             }
             .onFailure {
                 // Replaced by a newer look, which will say for itself.
@@ -45,10 +57,10 @@ class Watch(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, param
             }
         WidgetProvider.update(applicationContext)
         LampTile.refresh(applicationContext)
-        return Result.success()
     }
 
     companion object {
+        private val one = Mutex()
         private const val PERIODIC = "watch"
         private const val ONCE = "watch-now"
 
@@ -104,24 +116,27 @@ object Notices {
         return PendingIntent.getActivity(ctx, uuid.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    private fun sayIntent(ctx: Context, uuid: String, words: String, code: Int, mutable: Boolean = false): PendingIntent {
+    private fun sayIntent(ctx: Context, uuid: String, words: String, code: Int, ask: String, mutable: Boolean = false): PendingIntent {
         val i = Intent(ctx, SayReceiver::class.java)
             .putExtra(EXTRA_CARD, uuid)
             .putExtra(EXTRA_WORDS, words)
             .putExtra(EXTRA_NOTICE, id(uuid))
-            .putExtra(EXTRA_ID, UUID.randomUUID().toString())
+            .putExtra(EXTRA_ID, ask)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
         return PendingIntent.getBroadcast(ctx, code, i, flags)
     }
 
     fun show(ctx: Context, g: Glance) {
-        if (ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        if (!allowed(ctx)) return
         val nm = NotificationManagerCompat.from(ctx)
         val seen = Store.seen(ctx)
-        val now = (g.alarms + g.decisions).map { it.uuid }.toSet()
+        val now = g.alarms.associateWith { it.uuid } + g.decisions.associateWith { asked(g, it) }
         // What closed since: its notification goes too.
-        (seen - now).forEach { nm.cancel(id(it)) }
-        g.alarms.filter { it.uuid !in seen }.forEach { card ->
+        val open = now.keys.map { it.uuid }.toSet()
+        seen.map { it.substringBefore(' ') }.filter { it !in open }.forEach { nm.cancel(id(it)) }
+        // A version that kept no more than the uuid had shown these as well.
+        fun isNew(card: Card) = now[card] !in seen && card.uuid !in seen
+        g.alarms.filter(::isNew).forEach { card ->
             val n = NotificationCompat.Builder(ctx, ALARMS)
                 .setSmallIcon(R.drawable.ic_lamp)
                 .setColor(hex(g.tint.bad).toArgb())
@@ -131,36 +146,66 @@ object Notices {
                 .setCategory(NotificationCompat.CATEGORY_ERROR)
                 .setContentIntent(openCard(ctx, card.uuid))
                 .setAutoCancel(true)
-                .addAction(0, "Take it", sayIntent(ctx, card.uuid, "mine", id(card.uuid) + 1))
+                .addAction(0, "Take it", sayIntent(ctx, card.uuid, "mine", id(card.uuid) + 1, UUID.randomUUID().toString()))
                 .build()
             nm.notify(id(card.uuid), n)
         }
-        g.decisions.filter { it.uuid !in seen }.forEach { card ->
-            val options = g.options[card.uuid].orEmpty()
-            val b = NotificationCompat.Builder(ctx, DECISIONS)
-                .setSmallIcon(R.drawable.ic_lamp)
-                .setColor(hex(g.tint.warn).toArgb())
-                .setContentTitle(card.title)
-                .setContentText(options.joinToString(" · ").ifEmpty { "A decision waits on you." })
-                .setSubText(card.project)
-                .setCategory(NotificationCompat.CATEGORY_REMINDER)
-                .setContentIntent(openCard(ctx, card.uuid))
-                .setAutoCancel(true)
-            // Android shows three buttons: the options, or two and a reply in your own words.
-            val shown = if (options.size >= 3) options.take(3) else options
-            shown.forEachIndexed { i, option ->
-                b.addAction(0, option, sayIntent(ctx, card.uuid, "rule $option", id(card.uuid) + 1 + i))
-            }
-            if (shown.size < 3) {
-                val input = RemoteInput.Builder(REPLY).setLabel("Your ruling").build()
-                val reply = NotificationCompat.Action.Builder(
-                    0, if (options.isEmpty()) "Rule" else "Something else",
-                    sayIntent(ctx, card.uuid, "rule", id(card.uuid) + 9, mutable = true),
-                ).addRemoteInput(input).build()
-                b.addAction(reply)
-            }
-            nm.notify(id(card.uuid), b.build())
+        g.decisions.filter(::isNew).forEach { nm.notify(id(it.uuid), decision(ctx, g, it).build()) }
+        Store.setSeen(ctx, now.values.toSet())
+    }
+
+    /** What a decision asks, to tell when the same card asks something else. */
+    private fun asked(g: Glance, card: Card) =
+        "${card.uuid} ${(listOf(card.title) + g.options[card.uuid].orEmpty()).hashCode()}"
+
+    /** Whether Android lets the app notify at all; before Android 13 nobody was asked. */
+    private fun allowed(ctx: Context) =
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Gives back an answer the desk did not take: its notification again,
+     * with what was said in it. Android keeps the reply field spinning until
+     * the notification changes.
+     */
+    fun giveBack(ctx: Context, uuid: String, words: String, why: String, ask: String) {
+        val g = Store.glance(ctx) ?: return
+        val card = g.decisions.firstOrNull { it.uuid == uuid } ?: return
+        if (!allowed(ctx)) return
+        val text = "Not sent: ${words.removePrefix("rule ")}. $why"
+        val n = decision(ctx, g, card, ask)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setOnlyAlertOnce(true)
+        NotificationManagerCompat.from(ctx).notify(id(uuid), n.build())
+    }
+
+    /** A decision's notification. The desk does what is pressed in it once for each [ask]. */
+    private fun decision(
+        ctx: Context, g: Glance, card: Card, ask: String = UUID.randomUUID().toString(),
+    ): NotificationCompat.Builder {
+        val options = g.options[card.uuid].orEmpty()
+        val b = NotificationCompat.Builder(ctx, DECISIONS)
+            .setSmallIcon(R.drawable.ic_lamp)
+            .setColor(hex(g.tint.warn).toArgb())
+            .setContentTitle(card.title)
+            .setContentText(options.joinToString(" · ").ifEmpty { "A decision waits on you." })
+            .setSubText(card.project)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(openCard(ctx, card.uuid))
+            .setAutoCancel(true)
+        // Android shows three buttons: the options, or two and a reply in your own words.
+        val shown = if (options.size >= 3) options.take(3) else options
+        shown.forEachIndexed { i, option ->
+            b.addAction(0, option, sayIntent(ctx, card.uuid, "rule $option", id(card.uuid) + 1 + i, ask))
         }
-        Store.setSeen(ctx, now)
+        if (shown.size < 3) {
+            val input = RemoteInput.Builder(REPLY).setLabel("Your ruling").build()
+            val reply = NotificationCompat.Action.Builder(
+                0, if (options.isEmpty()) "Rule" else "Something else",
+                sayIntent(ctx, card.uuid, "rule", id(card.uuid) + 9, ask, mutable = true),
+            ).addRemoteInput(input).build()
+            b.addAction(reply)
+        }
+        return b
     }
 }

@@ -2,6 +2,8 @@ package io.github.nathanielinman.waybill.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,21 +21,29 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxDefaults
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import io.github.nathanielinman.waybill.Card
 import io.github.nathanielinman.waybill.Colors
 import io.github.nathanielinman.waybill.LocalColors
 import io.github.nathanielinman.waybill.Screen
 import io.github.nathanielinman.waybill.Type
+import kotlin.math.abs
+import kotlin.math.sign
 import kotlinx.coroutines.launch
 
 fun laneColor(c: Colors, lane: String): Color = when (lane) {
@@ -56,19 +66,46 @@ fun SwipeCard(screen: Screen, card: Card, acts: Acts) {
         return
     }
     val left = if (card.lane == "doing") "stop" else "start"
-    val state = rememberSwipeToDismissBoxState()
-    // A swipe that lands says its words, and the card springs back to wait
-    // for the desk to move it.
-    LaunchedEffect(state.currentValue) {
-        when (state.currentValue) {
-            SwipeToDismissBoxValue.StartToEnd -> acts.say("done", card.uuid)
-            SwipeToDismissBoxValue.EndToStart -> acts.say(left, card.uuid)
-            SwipeToDismissBoxValue.Settled -> return@LaunchedEffect
+    // Not the saveable kind: a swipe said once must not be said again when
+    // the card scrolls back into view or the phone turns.
+    val threshold = SwipeToDismissBoxDefaults.positionalThreshold
+    val state = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, threshold) }
+    val scope = rememberCoroutineScope()
+    val say by rememberUpdatedState { words: String -> acts.say(words, card.uuid) }
+    val toLeft by rememberUpdatedState(left)
+    // Which way the finger went first: 1 right, -1 left.
+    val went = remember { mutableFloatStateOf(0f) }
+    // Let go past the threshold, a swipe says its words, and the card springs
+    // back to wait for the desk to move it. One taken back in a hurry, a
+    // little too far, is not one the other way. One value for as long as the
+    // card is here: the box says a new one the same swipe again.
+    val landed = remember {
+        { to: SwipeToDismissBoxValue ->
+            if (state.requireOffset() * went.floatValue >= 0) {
+                when (to) {
+                    SwipeToDismissBoxValue.StartToEnd -> say("done")
+                    SwipeToDismissBoxValue.EndToStart -> say(toLeft)
+                    SwipeToDismissBoxValue.Settled -> {}
+                }
+            }
+            scope.launch { state.reset() }
+            Unit
         }
-        state.reset()
     }
     SwipeToDismissBox(
         state,
+        modifier = Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                went.floatValue = 0f
+                do {
+                    val finger = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
+                    val dx = (finger ?: down).position.x - down.position.x
+                    if (went.floatValue == 0f && abs(dx) > viewConfiguration.touchSlop) went.floatValue = sign(dx)
+                } while (finger?.pressed == true)
+            }
+        },
+        onDismiss = landed,
         backgroundContent = {
             val toEnd = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
             Box(

@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -165,8 +166,10 @@ fun NoteView(blocks: List<NoteBlock>) {
 fun CardSheet(screen: Screen, card: Card, page: Page?, acts: Acts, onClose: () -> Unit, status: Status = Status()) {
     val c = LocalColors.current
     val s = screen.snapshot
-    var asking by remember(card.uuid) { mutableStateOf<Offer?>(null) }
-    var choosing by remember(card.uuid) { mutableStateOf<Offer?>(null) }
+    // By their words, so a prompt stays open over a turn of the phone and a
+    // newer page.
+    var askingFor by rememberSaveable(card.uuid) { mutableStateOf<String?>(null) }
+    var choosingFor by rememberSaveable(card.uuid) { mutableStateOf<String?>(null) }
     val gone = c.dropped(card.outcome)
     SheetFrame(onClose) {
         Column(
@@ -211,16 +214,21 @@ fun CardSheet(screen: Screen, card: Card, page: Page?, acts: Acts, onClose: () -
             }
 
             val offers = page?.offers.orEmpty()
+            val asking = offers.flatMap { listOf(it) + it.choices }.firstOrNull { it.ask != null && it.words == askingFor }
+            val choosing = offers.firstOrNull { it.choices.isNotEmpty() && it.label == choosingFor }
             listOf("act", "priority").forEach { group ->
                 val row = offers.filter { it.group == group }
                 if (row.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         row.forEach { o ->
-                            Button(o.label, o.style, o.on || choosing == o) {
-                                when {
-                                    o.choices.isNotEmpty() -> choosing = if (choosing == o) null else o
-                                    o.ask != null -> asking = o
-                                    else -> acts.say(o.words, card.uuid)
+                            // A press says what the finger went down on, or nothing.
+                            key(card.uuid, o.words) {
+                                Button(o.label, o.style, o.on || choosing == o) {
+                                    when {
+                                        o.choices.isNotEmpty() -> choosingFor = if (choosing == o) null else o.label
+                                        o.ask != null -> askingFor = o.words
+                                        else -> acts.say(o.words, card.uuid)
+                                    }
                                 }
                             }
                         }
@@ -230,8 +238,10 @@ fun CardSheet(screen: Screen, card: Card, page: Page?, acts: Acts, onClose: () -
                 choosing?.takeIf { it.group == group }?.let { o ->
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         o.choices.forEach { ch ->
-                            Button(ch.label, ch.style, asking == ch) {
-                                if (ch.ask != null) asking = ch else acts.say(ch.words, card.uuid)
+                            key(card.uuid, ch.words) {
+                                Button(ch.label, ch.style, asking == ch) {
+                                    if (ch.ask != null) askingFor = ch.words else acts.say(ch.words, card.uuid)
+                                }
                             }
                         }
                     }
@@ -244,13 +254,15 @@ fun CardSheet(screen: Screen, card: Card, page: Page?, acts: Acts, onClose: () -
                 card.heads_ups.forEach { h ->
                     T("${h.question}: went with ${h.pick}." + (h.why?.let { " Why: $it" } ?: ""), Type.small, c.fg)
                 }
-                headsUp.forEach { o -> Button(o.label, o.style) { acts.say(o.words, card.uuid) } }
+                headsUp.forEach { o -> key(card.uuid, o.words) { Button(o.label, o.style) { acts.say(o.words, card.uuid) } } }
             }
             val decide = offers.filter { it.group == "decide" }
             if (decide.isNotEmpty()) {
                 Section("Decide")
                 decide.forEach { o ->
-                    Button(o.label, o.style) { if (o.ask != null) asking = o else acts.say(o.words, card.uuid) }
+                    key(card.uuid, o.words) {
+                        Button(o.label, o.style) { if (o.ask != null) askingFor = o.words else acts.say(o.words, card.uuid) }
+                    }
                 }
             }
             // What went wrong, where it can be seen: the sheet covers the line under it.
@@ -258,8 +270,8 @@ fun CardSheet(screen: Screen, card: Card, page: Page?, acts: Acts, onClose: () -
             asking?.let { o ->
                 // The words stay until the desk has them.
                 Prompt(o.ask.orEmpty(), status.busy, onSubmit = { line ->
-                    acts.say(o.with(line), card.uuid) { went -> if (went) asking = null }
-                }, onCancel = { asking = null })
+                    acts.say(o.with(line), card.uuid) { went -> if (went) askingFor = null }
+                }, onCancel = { askingFor = null })
             }
 
             val (state, tint) = if (gone != null) "dropped: ${gone.name.lowercase()}" to gone.color else when (card.lane) {

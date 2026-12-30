@@ -1,5 +1,6 @@
 package io.github.nathanielinman.waybill
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -8,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.os.Build
+import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
@@ -19,7 +21,9 @@ import androidx.compose.ui.graphics.toArgb
 class WidgetProvider : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, manager: AppWidgetManager, ids: IntArray) {
         ids.forEach { manager.updateAppWidget(it, views(ctx)) }
-        Watch.now(ctx)
+        // Not before there is a desk: with no other work waiting, each look
+        // that ends would have Android ask for this update again.
+        if (Store.pairing(ctx) != null) Watch.now(ctx)
     }
 
     companion object {
@@ -28,7 +32,25 @@ class WidgetProvider : AppWidgetProvider() {
         fun update(ctx: Context) {
             val manager = AppWidgetManager.getInstance(ctx)
             val ids = manager.getAppWidgetIds(ComponentName(ctx, WidgetProvider::class.java))
-            if (ids.isNotEmpty()) ids.forEach { manager.updateAppWidget(it, views(ctx)) }
+            if (ids.isEmpty()) return
+            ids.forEach { manager.updateAppWidget(it, views(ctx)) }
+            whenOld(ctx, ids)
+        }
+
+        /**
+         * Draws them again once this look is too old to trust, if no other
+         * comes first: when looks stop, nothing else would say so. It wakes
+         * no sleeping phone, and is due the moment somebody does.
+         */
+        private fun whenOld(ctx: Context, ids: IntArray) {
+            val again = Intent(ctx, WidgetProvider::class.java)
+                .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+            ctx.getSystemService(AlarmManager::class.java).set(
+                AlarmManager.ELAPSED_REALTIME,
+                SystemClock.elapsedRealtime() + Freshness.OLD + 60_000,
+                PendingIntent.getBroadcast(ctx, 0, again, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
+            )
         }
 
         private fun views(ctx: Context): RemoteViews {

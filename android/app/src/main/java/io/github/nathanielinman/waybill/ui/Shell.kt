@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,7 +90,7 @@ fun Tabs(screen: Screen, tab: String, onTab: (String) -> Unit) {
 @Composable
 fun SlashLine(screen: Screen, openCard: String?, acts: Acts, status: Status) {
     val c = LocalColors.current
-    var text by remember { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf("") }
     val words = text.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
     val found = if (words.isEmpty() || openCard != null) emptyList() else
         screen.snapshot.cards.filter { card -> card.open && words.all { w -> card.title.lowercase().contains(w) || card.project.lowercase().contains(w) || card.uuid.startsWith(w) } }.take(4)

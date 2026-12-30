@@ -6,11 +6,13 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
+import java.io.IOException
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.UUID
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * A notification's button: its words go to the desk as if typed on the
@@ -26,23 +28,35 @@ class SayReceiver : BroadcastReceiver() {
         val notice = intent.getIntExtra(Notices.EXTRA_NOTICE, 0)
         // Made with the notification, so a second press after a lost answer
         // is the same request; another ruling typed into it is not.
-        val id = UUID.nameUUIDFromBytes("${intent.getStringExtra(Notices.EXTRA_ID)} $words".toByteArray()).toString()
+        val ask = intent.getStringExtra(Notices.EXTRA_ID).orEmpty()
+        val id = UUID.nameUUIDFromBytes("$ask $words".toByteArray()).toString()
         val pairing = Store.pairing(ctx) ?: return
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
-            val result = runCatching { Api(pairing).say(words, card, id) }
+            // Android gives a receiver a minute; the same press again is the
+            // same request, so giving up early does nothing twice.
+            val result = runCatching {
+                withTimeoutOrNull(PATIENCE) { Api(pairing).ask { say(words, card, id) } }
+                    ?: throw IOException("The desk took too long to answer.")
+            }
             withContext(Dispatchers.Main) {
                 result.onSuccess {
                     NotificationManagerCompat.from(ctx).cancel(notice)
                     Toast.makeText(ctx, it.result ?: it.said, Toast.LENGTH_SHORT).show()
                     Watch.now(ctx)
                 }.onFailure {
-                    Toast.makeText(ctx, it.message ?: "The desk did not take it.", Toast.LENGTH_LONG).show()
+                    val why = it.message ?: "The desk did not take it."
+                    Notices.giveBack(ctx, card, words, why, ask)
+                    Toast.makeText(ctx, why, Toast.LENGTH_LONG).show()
                     // An old button on a card already settled: bring the notifications up to date.
                     if (it is ApiError) Watch.now(ctx)
                 }
                 pending.finish()
             }
         }
+    }
+
+    private companion object {
+        const val PATIENCE = 45_000L
     }
 }

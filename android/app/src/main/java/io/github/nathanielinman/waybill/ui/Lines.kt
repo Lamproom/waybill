@@ -126,7 +126,8 @@ fun LinesView(screen: Screen, acts: Acts) {
         if (lines.isEmpty()) {
             item { T("Tasks tied together by what they wait on show up here as lines.", Type.body, c.dim) }
         }
-        items(lines, key = { it.name + it.project }) { line ->
+        // Two chains can share a name and a project; a stop is on one line only.
+        items(lines, key = { it.stops.firstOrNull()?.uuid ?: it.name }) { line ->
             Tile {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     T(line.name, Type.title, c.bright, Modifier.weight(1f, fill = false), lines = 2, bold = true)
