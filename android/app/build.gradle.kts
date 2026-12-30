@@ -24,8 +24,8 @@ android {
         applicationId = "io.github.nathanielinman.waybill"
         minSdk = 29
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.6.4"
+        versionCode = 10
+        versionName = "0.7.0"
     }
 
     signingConfigs {
