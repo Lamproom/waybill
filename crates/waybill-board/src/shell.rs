@@ -555,12 +555,17 @@ impl Shell {
             self.rest();
         }
         let resting = on.is_none_or(|f| f == self.page);
-        resting
+        let moved = resting
             && self.opened.borrow().is_none()
             && self
                 .stack
                 .visible_child()
-                .is_some_and(|view| view.child_focus(gtk::DirectionType::Down))
+                .is_some_and(|view| view.child_focus(gtk::DirectionType::Down));
+        if moved {
+            // GTK draws the focus ring only once a key it handled moved it.
+            gtk::prelude::GtkWindowExt::set_focus_visible(&self.window, true);
+        }
+        moved
     }
 
     /// The `/` line: results as you type, Enter takes the first.
