@@ -980,7 +980,9 @@ and on the hour. When the config or the theme changes the phone gets the new
 colors at once. A read that fails keeps the cards it had, with the reason.
 A reread that finds
 nothing new keeps the version, so a waiting phone is not woken for
-nothing; the phone moves the desk's time on by itself between readings. The
+nothing. Every answer says what time it is on the desk (`Waybill-Now`, in
+seconds), since a kept `Screen` holds the time it was made; the phone counts
+on from there by itself. The
 version starts from the clock, so a number from before a restart is never
 this run's.
 

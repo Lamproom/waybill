@@ -542,8 +542,11 @@ fn respond(w: &mut impl Write, status: u16, body: &str, gzip: bool) -> std::io::
     write!(
         w,
         "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\n{encoding}\
-         Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        body.len()
+         Content-Length: {}\r\nWaybill-Now: {}\r\nCache-Control: no-store\r\n\
+         Connection: close\r\n\r\n",
+        body.len(),
+        // A kept screen says when it was made; this is what time it is.
+        clock::now(),
     )?;
     w.write_all(body)?;
     w.flush()
