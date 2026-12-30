@@ -53,7 +53,9 @@ struct Row {
     uuid: String,
     button: gtk::Button,
     options: Vec<String>,
-    /// When the options last changed under the user.
+    /// What they answer.
+    asked: String,
+    /// When either last changed under the user.
     turned: Option<Instant>,
 }
 
@@ -452,7 +454,8 @@ impl Drawer {
                         }
                     }
                     b.set_tooltip_text(Some(option));
-                    ui::named(&b, "option", &format!("{}:{option}", c.uuid));
+                    let what = format!("{}:{option}:{}", c.uuid, ui::asked(c));
+                    ui::named(&b, "option", &what);
                     let (tx, uuid, choice) = (self.tx.clone(), c.uuid.clone(), option.clone());
                     b.connect_clicked(move |_| {
                         let _ =
@@ -562,8 +565,9 @@ impl Drawer {
             true => c.options.iter().take(OPTIONS).cloned().collect(),
             false => vec![],
         };
+        let asked = ui::asked(c);
         let turned = match before.iter().find(|r| r.uuid == c.uuid) {
-            Some(r) if r.options != options => Some(Instant::now()),
+            Some(r) if r.options != options || r.asked != asked => Some(Instant::now()),
             Some(r) => r.turned,
             None => None,
         };
@@ -571,6 +575,7 @@ impl Drawer {
             uuid: c.uuid.clone(),
             button: b.clone(),
             options,
+            asked,
             turned,
         });
         b

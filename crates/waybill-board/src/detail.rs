@@ -374,9 +374,14 @@ impl Detail {
 
     /// A button for one of the card's offers. One that asks for a line
     /// opens a prompt in `slot` first.
-    fn offer(self: &Rc<Self>, offer: &Offer, uuid: &str, slot: &gtk::Box) -> gtk::Button {
+    fn offer(self: &Rc<Self>, offer: &Offer, card: &Card, slot: &gtk::Box) -> gtk::Button {
+        let uuid = card.uuid.as_str();
+        let does = match offer.group {
+            "decide" | "headsup" => format!("{}:{}", offer.words, ui::asked(card)),
+            _ => offer.words.clone(),
+        };
         if let (None, Some(key)) = (&offer.ask, offer.key) {
-            self.does.borrow_mut().1.push((key, offer.words.clone()));
+            self.does.borrow_mut().1.push((key, does.clone()));
         }
         let run: Run = match &offer.ask {
             None => match offer.action(uuid, "") {
@@ -402,7 +407,7 @@ impl Detail {
             }
         };
         let b = self.button(&offer.label, offer.key, offer.style, run);
-        ui::does(&b, &format!("{uuid}:{}", offer.words));
+        ui::does(&b, &format!("{uuid}:{does}"));
         b
     }
 
@@ -429,13 +434,13 @@ impl Detail {
     fn chooser(
         self: &Rc<Self>,
         offer: &Offer,
-        uuid: &str,
+        card: &Card,
         slot: &gtk::Box,
         row: &gtk::Box,
     ) -> gtk::Button {
         let before = self.keys.borrow().len();
         for choice in &offer.choices {
-            row.append(&self.offer(choice, uuid, slot));
+            row.append(&self.offer(choice, card, slot));
         }
         let bound: Vec<(char, Run)> = self.keys.borrow_mut().drain(before..).collect();
         // Weak: the button owns the closure that looks it up here.
@@ -468,7 +473,7 @@ impl Detail {
             }
         });
         let b = self.button(&offer.label, offer.key, offer.style, run);
-        ui::does(&b, &format!("{uuid}:{}", offer.words));
+        ui::does(&b, &format!("{}:{}", card.uuid, offer.words));
         *shown.borrow_mut() = b.downgrade();
         b
     }
@@ -687,9 +692,9 @@ impl Detail {
             let mut row: Option<(&str, gtk::Box)> = None;
             for offer in say::offers(c, &options) {
                 let b = if offer.choices.is_empty() {
-                    self.offer(&offer, &uuid, &slot)
+                    self.offer(&offer, c, &slot)
                 } else {
-                    self.chooser(&offer, &uuid, &slot, &reasons)
+                    self.chooser(&offer, c, &slot, &reasons)
                 };
                 if offer.on {
                     b.add_css_class("active");
@@ -765,8 +770,11 @@ impl Detail {
         if before.0 == c.uuid {
             let does = &self.does.borrow().1;
             let other = does.iter().filter(|d| !before.1.contains(d));
-            let keys: Vec<char> = other.map(|(k, _)| *k).collect();
+            let mut keys: Vec<char> = other.map(|(k, _)| *k).collect();
             if !keys.is_empty() {
+                let last = self.turned.take();
+                let last = last.filter(|(at, _)| at.elapsed() < PICK_REST);
+                keys.extend(last.into_iter().flat_map(|(_, keys)| keys));
                 self.turned.replace(Some((Instant::now(), keys)));
             }
         } else {

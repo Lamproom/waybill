@@ -46,13 +46,25 @@ pub struct NowView {
     hero_clocks: ui::Clocks,
 }
 
-fn hero_key(h: &Hero) -> String {
+fn asked(s: &Snapshot, uuid: &str) -> String {
+    s.card(uuid).map(ui::asked).unwrap_or_default()
+}
+
+/// What a click on it does, and about what.
+fn quick_key(s: &Snapshot, q: &QuickItem) -> String {
+    match q {
+        QuickItem::Pick { uuid, option } => format!("rule:{uuid}:{option}:{}", asked(s, uuid)),
+        QuickItem::HeadsUp { uuid } => format!("keep:{uuid}:{}", asked(s, uuid)),
+    }
+}
+
+fn hero_key(s: &Snapshot, h: &Hero) -> String {
     match h {
         Hero::Alarm { uuid } => format!("alarm:{uuid}"),
         Hero::Stale { uuid } => format!("stale:{uuid}"),
         Hero::Resume { uuid } => format!("resume:{uuid}"),
-        Hero::Pick { uuid, option } => format!("pick:{uuid}:{option}"),
-        Hero::HeadsUp { uuid } => format!("headsup:{uuid}"),
+        Hero::Pick { uuid, option } => format!("pick:{uuid}:{option}:{}", asked(s, uuid)),
+        Hero::HeadsUp { uuid } => format!("headsup:{uuid}:{}", asked(s, uuid)),
         Hero::Send { project, .. } => format!("send:{project}"),
         Hero::Hands { uuid } => format!("hands:{uuid}"),
         Hero::Call { uuid } => format!("call:{uuid}"),
@@ -143,7 +155,7 @@ impl NowView {
 
     pub fn set(self: &Rc<Self>, s: &Rc<Snapshot>) {
         let p = plan::now(s);
-        let new_first = p.hero.first().map(hero_key);
+        let new_first = p.hero.first().map(|h| hero_key(s, h));
         if *self.first_hero_key.borrow() != new_first {
             self.skip.set(0);
             *self.first_hero_key.borrow_mut() = new_first;
@@ -170,11 +182,11 @@ impl NowView {
     }
 
     /// What `Enter`, `a` and `s` would act on now.
-    pub fn asks(&self) -> (Option<String>, Vec<QuickItem>, Option<String>) {
-        let p = self.plan.borrow();
+    pub fn asks(&self) -> (Option<String>, Vec<String>, Option<String>) {
+        let (s, p) = (self.snap.borrow(), self.plan.borrow());
         (
-            self.current_hero(&p).map(hero_key),
-            p.quick.clone(),
+            self.current_hero(&p).map(|h| hero_key(&s, h)),
+            p.quick.iter().map(|q| quick_key(&s, q)).collect(),
             p.hands.first().cloned(),
         )
     }
@@ -628,7 +640,7 @@ impl NowView {
             .build();
         primary.add_css_class("act");
         primary.add_css_class(btn_class);
-        ui::does(&primary, &format!("hero:{}", hero_key(&hero)));
+        ui::does(&primary, &format!("hero:{}", hero_key(&s, &hero)));
         let weak = Rc::downgrade(self);
         let h_clone = hero.clone();
         primary.connect_clicked(move |_| {
@@ -660,7 +672,7 @@ impl NowView {
         if p.hero.len() > 1 {
             let next = gtk::Button::with_label("Next →");
             next.add_css_class("ghost");
-            ui::does(&next, &format!("next:{}", hero_key(&hero)));
+            ui::does(&next, &format!("next:{}", hero_key(&s, &hero)));
             let weak = Rc::downgrade(self);
             let len = p.hero.len();
             next.connect_clicked(move |_| {
@@ -902,7 +914,7 @@ impl NowView {
                             .map(|c| format!("{}: {option}", c.title))
                             .unwrap_or_else(|| option.clone());
                         b.set_tooltip_text(Some(&tip));
-                        ui::does(&b, &format!("rule:{uuid}:{option}"));
+                        ui::does(&b, &quick_key(s, item));
                         let (tx, uuid, option) = (self.tx.clone(), uuid.clone(), option.clone());
                         b.connect_clicked(move |_| {
                             let _ = tx
@@ -928,7 +940,7 @@ impl NowView {
                             .map(|c| format!("Keep heads-up on: {}", c.title))
                             .unwrap_or_default();
                         b.set_tooltip_text(Some(&tip));
-                        ui::does(&b, &format!("keep:{uuid}:{text}"));
+                        ui::does(&b, &quick_key(s, item));
                         let (tx, uuid) = (self.tx.clone(), uuid.clone());
                         b.connect_clicked(move |_| {
                             let _ = tx.send_blocking(Msg::Do(Action::Keep(uuid.clone())));
@@ -948,7 +960,7 @@ impl NowView {
                 b.add_css_class("act");
                 b.add_css_class("choice");
                 b.add_css_class("slim-btn");
-                ui::does(&b, &format!("rule:{}:{opt}", c.uuid));
+                ui::does(&b, &format!("rule:{}:{opt}:{}", c.uuid, ui::asked(c)));
                 if let Some(l) = b.child().and_downcast::<gtk::Label>() {
                     l.set_ellipsize(gtk::pango::EllipsizeMode::End);
                     l.set_xalign(0.0);
@@ -992,7 +1004,8 @@ impl NowView {
             btn.add_css_class("act");
             btn.add_css_class("pick");
             let items = p.quick.clone();
-            ui::does(&btn, &format!("approve:{items:?}"));
+            let all: Vec<String> = items.iter().map(|q| quick_key(s, q)).collect();
+            ui::does(&btn, &format!("approve:{}", all.join("\n")));
             let tx = self.tx.clone();
             btn.connect_clicked(move |_| {
                 for item in &items {

@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
+use waybill_core::agent::ASKED;
 use waybill_core::clock;
 use waybill_core::model::{Card, Snapshot};
 
@@ -495,6 +496,23 @@ pub fn named(w: &impl IsA<gtk::Widget>, what: &str, uuid: &str) {
 pub fn does(b: &impl IsA<gtk::Widget>, does: &str) {
     named(b, "press", does);
     b.as_ref().set_focus_on_click(false);
+}
+
+/// What a ruling on the card is about: the question it asks, or the forks
+/// its agent settled and how. A button that rules, or a key, does something
+/// else once this changes.
+pub fn asked(c: &Card) -> String {
+    let mut about = Vec::new();
+    if c.decision {
+        about.push(c.title.clone());
+        // Asked again, the card can keep its title and its options.
+        let mut said = c.visits.iter().rev().map(|v| &v.text);
+        about.extend(said.find(|t| t.starts_with(ASKED)).cloned());
+        about.extend(c.why.clone());
+    }
+    let forks = c.heads_ups.iter();
+    about.extend(forks.map(|h| format!("{}: {}", h.question, h.pick)));
+    about.join("\n")
 }
 
 /// Whether two readings would draw the same, but for the time and for

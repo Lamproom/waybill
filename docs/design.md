@@ -833,8 +833,8 @@ clears away only what it answers, and never while the user is typing in it or
 has changed it since: the next task can be typed while the last one is being
 added. It moves the keyboard only when that rests on the pane, to a line that
 did not go through. When the open card changes under the user, a key that did
-something else until then (`s` was Start and is Stop, `a` is another option)
-does nothing for half a second and says so. The drawer's digits wait the same
+something else until then (`s` was Start and is Stop, `a` is another option or answers
+another question) does nothing for half a second and says so. The drawer's digits wait the same
 way. A note saved over one that changed
 meanwhile keeps what was added to its end and refuses anything else. The
 demo list and a saved snapshot are read-only.
