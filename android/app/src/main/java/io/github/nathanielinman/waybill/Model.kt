@@ -202,7 +202,10 @@ class Model(app: Application) : AndroidViewModel(app) {
             throw e
         }
         when {
-            said.view != null -> _state.update { it.copy(tab = said.view, openCard = null) }
+            said.view != null -> {
+                _state.update { it.copy(tab = said.view, openCard = null) }
+                if (said.view == "log") markLooked()
+            }
             said.new != null -> {
                 val added = api.ask { add(said.new, "", "", mine = false, note = "", id = "$id-add") }
                 did(added)
