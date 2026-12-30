@@ -345,7 +345,7 @@ pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone
             Lane::Done => lanes.done += 1,
             Lane::Past => {}
         }
-        if c.yours && c.ended.is_none() && !c.frees.is_empty() {
+        if c.yours && c.asks() && !c.frees.is_empty() {
             holding += 1;
             held_up.extend(c.frees.iter().map(String::as_str));
         }
@@ -393,10 +393,7 @@ pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone
         } else {
             visits_with_commit as f32 / visits_span as f32
         },
-        decisions_open: cards
-            .iter()
-            .filter(|c| c.decision && c.ended.is_none())
-            .count() as u32,
+        decisions_open: cards.iter().filter(|c| c.decision && c.asks()).count() as u32,
         decision_hours: (!decision_hours.is_empty())
             .then(|| decision_hours[decision_hours.len() / 2]),
         decisions_done,

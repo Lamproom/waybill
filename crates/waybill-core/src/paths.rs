@@ -95,7 +95,79 @@ pub fn runtime_dir() -> PathBuf {
     base.join(format!("waybill-{uid}"))
 }
 
+/// Per-user directory for what has to outlive a reboot: the claims of tasks
+/// the user started by hand.
+pub fn state_dir() -> PathBuf {
+    if let Some(d) = env_dir("WAYBILL_STATE_DIR") {
+        return d;
+    }
+    // A copy kept apart by its runtime folder keeps this apart as well.
+    if let Some(d) = env_dir("WAYBILL_RUNTIME_DIR") {
+        return d.join("state");
+    }
+    if cfg!(windows) {
+        return env_dir("LOCALAPPDATA")
+            .unwrap_or_else(|| home().join("AppData").join("Local"))
+            .join("waybill")
+            .join("state");
+    }
+    env_dir("XDG_STATE_HOME")
+        .unwrap_or_else(|| home().join(".local").join("state"))
+        .join("waybill")
+}
+
+/// Writes a file whole: beside it first, then into place, so a crash or a
+/// full disk leaves the old text rather than half of the new. A symlink's
+/// target is what gets replaced, and it keeps its permissions.
+pub fn write_whole(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut name = std::ffi::OsString::from(".");
+    name.push(real.file_name().unwrap_or_default());
+    name.push(format!(".{}.new", std::process::id()));
+    let new = real.with_file_name(name);
+    let written = (|| {
+        let mut f = std::fs::File::create(&new)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        if let Ok(old) = std::fs::metadata(&real) {
+            std::fs::set_permissions(&new, old.permissions())?;
+        }
+        std::fs::rename(&new, &real)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    written
+}
+
 /// Waybar's config directory.
 pub fn waybar_dir() -> PathBuf {
     xdg_config().join("waybar")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_write_keeps_the_old_text() {
+        let dir = std::env::temp_dir().join(format!("waybill-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("note.md");
+        write_whole(&file, "one").unwrap();
+        write_whole(&file, "two").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "two");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing left");
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.md");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            write_whole(&link, "three").unwrap();
+            assert!(link.symlink_metadata().unwrap().is_symlink());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "three");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

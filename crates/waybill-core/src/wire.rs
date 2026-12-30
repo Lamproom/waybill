@@ -99,7 +99,7 @@ pub struct Screen<'a> {
 pub struct RosterRow {
     #[serde(flatten)]
     pub glance: ProjectGlance,
-    /// The verdict's chip: "Send Claude".
+    /// The verdict's chip: "Send an agent".
     pub name: &'static str,
     /// The line under its bar.
     pub counts: String,
@@ -204,6 +204,22 @@ pub fn screen<'a>(
     }
 }
 
+/// The suite's colors for what the phone draws outside its app: the widget
+/// and the notifications.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Tint {
+    /// The lamp's, for its state.
+    pub lamp: Rgba,
+    pub warn: Rgba,
+    pub bad: Rgba,
+    pub ok: Rgba,
+    pub fg: Rgba,
+    pub bright: Rgba,
+    pub dim: Rgba,
+    pub panel: Rgba,
+    pub tile: Rgba,
+}
+
 /// The short version for the phone's widget, its tile and its
 /// notifications: every alarm and open decision, the drawer's other cards,
 /// and the week in numbers.
@@ -225,9 +241,14 @@ pub struct Glance<'a> {
     pub rest: Vec<&'a Card>,
     pub more: usize,
     pub options: BTreeMap<String, Vec<String>>,
+    pub tint: Tint,
 }
 
-pub fn glance<'a>(s: &'a Snapshot, options: &BTreeMap<String, Vec<String>>) -> Glance<'a> {
+pub fn glance<'a>(
+    s: &'a Snapshot,
+    options: &BTreeMap<String, Vec<String>>,
+    palette: &Palette,
+) -> Glance<'a> {
     let d = plan::drawer(s);
     let p = &s.pulse;
     let n = p.days.len();
@@ -261,6 +282,21 @@ pub fn glance<'a>(s: &'a Snapshot, options: &BTreeMap<String, Vec<String>>) -> G
         decisions,
         rest: d.rest,
         more: d.more,
+        tint: Tint {
+            lamp: match lamp::lamp(s).state {
+                lamp::State::Calm => palette.dim,
+                lamp::State::NeedsYou => palette.warn,
+                lamp::State::Alarm | lamp::State::Error => palette.bad,
+            },
+            warn: palette.warn,
+            bad: palette.bad,
+            ok: palette.ok,
+            fg: palette.fg,
+            bright: palette.bright,
+            dim: palette.dim,
+            panel: palette.panel,
+            tile: palette.tile,
+        },
     }
 }
 
@@ -358,7 +394,7 @@ mod tests {
         assert_eq!(json["views"][2]["id"], "desk");
         assert_eq!(json["now"]["hero"][0]["kind"], "pick");
         assert_eq!(json["roster"]["rows"][0]["verdict"], "send");
-        assert_eq!(json["roster"]["rows"][0]["name"], "Send Claude");
+        assert_eq!(json["roster"]["rows"][0]["name"], "Send an agent");
         assert!(json["roster"]["rows"][0]["go"].is_string());
         assert!(
             json["roster"]["rows"][0]["ready"].is_number(),
@@ -380,7 +416,7 @@ mod tests {
             .find(|r| r["verdict"] == "picks")
             .unwrap();
         assert_eq!(picks["picks"][0]["option"], "10% for the first week");
-        let g = serde_json::to_value(glance(&s, &opts)).unwrap();
+        let g = serde_json::to_value(glance(&s, &opts, &Palette::default())).unwrap();
         assert_eq!(g["spark"].as_array().unwrap().len(), 14);
         assert!(g["decisions"][0]["title"].is_string());
     }
@@ -409,7 +445,7 @@ mod tests {
         let opts = options(&s, note);
         let mut screen = screen(&s, &pal, opts.clone(), true);
         screen.version = 1;
-        let mut glance = glance(&s, &opts);
+        let mut glance = glance(&s, &opts, &pal);
         glance.version = 1;
         let pages: BTreeMap<&str, Page> = s
             .cards

@@ -7,6 +7,7 @@
 use crate::act::{self, Change, NewTask};
 use crate::agent::{self, Desk};
 use crate::claim;
+use crate::clock;
 use crate::model::{Card, Lane, Outcome};
 use serde::Serialize;
 use std::path::Path;
@@ -314,6 +315,92 @@ pub enum Command {
     New(String),
 }
 
+/// The date in "until friday", "5 january", "in 3 days" or "2027-01-05
+/// 10:00", as the one word Taskwarrior takes. `today` is the user's day: a
+/// month without a year is the next one to come. `None` for words that are
+/// not a date it can be sure of, rather than a part of them.
+fn until(text: &str, today: i64) -> Option<String> {
+    let lower = text.to_lowercase().replace(',', " ");
+    let mut words: Vec<&str> = lower.split_whitespace().collect();
+    while words
+        .first()
+        .is_some_and(|w| matches!(*w, "until" | "till" | "for" | "in" | "on"))
+    {
+        words.remove(0);
+    }
+    let digits = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit());
+    let day = |w: &str| -> Option<i64> {
+        let n = ["st", "nd", "rd", "th"]
+            .iter()
+            .find_map(|end| w.strip_suffix(end))
+            .unwrap_or(w);
+        (digits(n) && n.len() <= 2).then(|| n.parse().ok())?
+    };
+    let month = |w: &str| -> Option<i64> {
+        const NAMES: [&str; 12] = [
+            "january",
+            "february",
+            "march",
+            "april",
+            "may",
+            "june",
+            "july",
+            "august",
+            "september",
+            "october",
+            "november",
+            "december",
+        ];
+        let w = if w == "sept" { "sep" } else { w };
+        let at = NAMES
+            .iter()
+            .position(|n| w == *n || (w.len() == 3 && n.starts_with(w)))?;
+        Some(at as i64 + 1)
+    };
+    let dated = |y: i64, m: i64, d: i64| -> Option<String> {
+        let real = clock::civil_from_days(clock::days_from_civil(y, m, d)) == (y, m, d);
+        real.then(|| format!("{y:04}-{m:02}-{d:02}"))
+    };
+    match words.as_slice() {
+        [one] => Some(one.to_string()),
+        [n, unit]
+            if digits(n)
+                && matches!(
+                    unit.trim_end_matches('s'),
+                    "min" | "minute" | "hour" | "day" | "week" | "month" | "year"
+                ) =>
+        {
+            Some(format!("{n}{unit}"))
+        }
+        [date, time]
+            if date.len() == 10
+                && clock::parse_stamp(&format!("{}T000000Z", date.replace('-', ""))).is_some()
+                && time.split_once(':').is_some_and(|(h, m)| {
+                    digits(h) && digits(m) && h.len() <= 2 && m.len() == 2
+                }) =>
+        {
+            Some(format!("{date}T{time:0>5}"))
+        }
+        [a, b, rest @ ..] if rest.len() <= 1 => {
+            let (d, m) = match (day(a), month(b), month(a), day(b)) {
+                (Some(d), Some(m), _, _) | (_, _, Some(m), Some(d)) => (d, m),
+                _ => return None,
+            };
+            if let [y] = rest {
+                return (digits(y) && y.len() == 4)
+                    .then(|| dated(y.parse().ok()?, m, d))
+                    .flatten();
+            }
+            let year = clock::civil_from_days(today).0;
+            // February 29 can be some years off.
+            (year..=year + 8)
+                .filter(|&y| clock::days_from_civil(y, m, d) > today)
+                .find_map(|y| dated(y, m, d))
+        }
+        _ => None,
+    }
+}
+
 /// What `text` means for the open card `uuid`, with the words to show for
 /// it. `None` when it is not a command (it is then a search).
 pub fn parse(text: &str, uuid: Option<&str>) -> Option<(Command, String)> {
@@ -393,18 +480,11 @@ pub fn parse(text: &str, uuid: Option<&str>) -> Option<(Command, String)> {
             format!("Rule: {rest}"),
         )),
         "wait" | "park" => {
-            // "wait until friday" and "wait friday" both end in the date.
-            let date = rest
-                .rsplit(char::is_whitespace)
-                .next()
-                .unwrap_or("")
-                .to_lowercase();
-            (!date.is_empty() && date != "until").then(|| {
-                (
-                    Command::Do(Action::Park(uuid, date.clone())),
-                    format!("Park it until {date}"),
-                )
-            })
+            let date = until(rest, clock::Zone::Local.day(clock::now()))?;
+            Some((
+                Command::Do(Action::Park(uuid, date.clone())),
+                format!("Park it until {date}"),
+            ))
         }
         _ => None,
     }
@@ -684,6 +764,28 @@ mod tests {
         match parse(text, Some("u"))?.0 {
             Command::Do(a) => Some(a),
             _ => None,
+        }
+    }
+
+    #[test]
+    fn a_date_is_read_whole_or_not_at_all() {
+        let today = clock::days_from_civil(2026, 12, 30);
+        for (said, meant) in [
+            ("friday", "friday"),
+            ("until 2026-12-31", "2026-12-31"),
+            ("until 5 january", "2027-01-05"),
+            ("January 5th", "2027-01-05"),
+            ("31 dec", "2026-12-31"),
+            ("30 dec", "2027-12-30"),
+            ("5 Jan 2028", "2028-01-05"),
+            ("29 feb", "2028-02-29"),
+            ("in 3 days", "3days"),
+            ("2027-01-05 9:00", "2027-01-05T09:00"),
+        ] {
+            assert_eq!(until(said, today).as_deref(), Some(meant), "{said}");
+        }
+        for said in ["", "until", "31 feb", "after the release", "friday 10:00"] {
+            assert_eq!(until(said, today), None, "{said}");
         }
     }
 

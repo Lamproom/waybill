@@ -104,7 +104,7 @@ pub struct BarLine {
     pub class: &'static str,
 }
 
-/// "Send Claude: atlas, android and 3 more", in the roster's order.
+/// "Send an agent: atlas, android and 3 more", in the roster's order.
 pub fn send_line_from(r: &crate::plan::Roster) -> Option<String> {
     let names: Vec<&str> = r
         .rows
@@ -114,16 +114,16 @@ pub fn send_line_from(r: &crate::plan::Roster) -> Option<String> {
         .collect();
     match names.len() {
         0 => None,
-        n if n <= 4 => Some(format!("Send Claude: {}", names.join(", "))),
+        n if n <= 4 => Some(format!("Send an agent: {}", names.join(", "))),
         n => Some(format!(
-            "Send Claude: {} and {} more",
+            "Send an agent: {} and {} more",
             names[..3].join(", "),
             n - 3
         )),
     }
 }
 
-/// "Send Claude: atlas, android and 3 more", in the roster's order.
+/// "Send an agent: atlas, android and 3 more", in the roster's order.
 pub fn send_line(s: &Snapshot) -> Option<String> {
     send_line_from(&crate::plan::roster(s))
 }
@@ -240,7 +240,7 @@ mod tests {
         assert!(line.tooltip.contains("finished today"));
         assert!(
             line.tooltip
-                .contains("Send Claude: atlas, android, homelab"),
+                .contains("Send an agent: atlas, android, homelab"),
             "{}",
             line.tooltip
         );

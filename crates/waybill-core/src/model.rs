@@ -253,6 +253,12 @@ impl Card {
         self.uuid.get(..8).unwrap_or(&self.uuid)
     }
 
+    /// Whether it can want something of the user now: open, and not put off
+    /// until a later date. A parked card says nothing until it is due.
+    pub fn asks(&self) -> bool {
+        self.ended.is_none() && self.lane != Lane::Parked
+    }
+
     /// Field-for-field equality ignoring `urgency` (which drifts with age).
     pub fn same_content(&self, other: &Card) -> bool {
         let Card {
@@ -361,9 +367,39 @@ pub struct Snapshot {
     /// Why the task list could not be read, when it could not.
     #[serde(default)]
     pub error: Option<String>,
+    /// When the next parked task comes due: the list changes then with
+    /// nothing written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_due: Option<i64>,
 }
 
 impl Snapshot {
+    /// How long a list that could not be read waits before it is tried again.
+    pub const RETRY: i64 = 60;
+
+    /// What to show after a read: the new list, or when it could not be read
+    /// the one there was, with why.
+    pub fn after(old: &Snapshot, new: Snapshot) -> Snapshot {
+        if new.error.is_none() || old.cards.is_empty() {
+            return new;
+        }
+        Snapshot {
+            now: new.now,
+            error: new.error,
+            ..old.clone()
+        }
+    }
+
+    /// Whether a new reading would differ by the clock alone: a day has
+    /// turned, a parked task has come due, or the last reading failed and is
+    /// worth another try.
+    pub fn outdated(&self, now: i64) -> bool {
+        let day = |ts: i64| (ts + self.offset).div_euclid(DAY);
+        day(now) != day(self.now)
+            || self.next_due.is_some_and(|d| now >= d)
+            || (self.error.is_some() && now - self.now >= Self::RETRY)
+    }
+
     pub fn failed(now: i64, zone: Zone, error: String) -> Snapshot {
         Snapshot {
             now,
@@ -411,6 +447,7 @@ impl Snapshot {
             log,
             pulse,
             error,
+            next_due,
         } = self;
         *offset == other.offset
             && *you == other.you
@@ -418,6 +455,7 @@ impl Snapshot {
             && *log == other.log
             && *pulse == other.pulse
             && *error == other.error
+            && *next_due == other.next_due
             && cards.len() == other.cards.len()
             && cards
                 .iter()
@@ -555,7 +593,7 @@ impl Verdict {
         match self {
             Verdict::Picks => "Take picks",
             Verdict::Running => "Running",
-            Verdict::Send => "Send Claude",
+            Verdict::Send => "Send an agent",
             Verdict::Call => "Your call",
             Verdict::Hands => "Your hands",
             Verdict::Waiting => "Waiting",
@@ -1024,11 +1062,11 @@ fn build_mode(
                     Lane::Done => lanes.done += 1,
                     Lane::Past => {}
                 }
-                if c.yours && c.ended.is_none() && !c.frees.is_empty() {
+                if c.yours && c.asks() && !c.frees.is_empty() {
                     holding += 1;
                     held_up.extend(c.frees.iter().map(String::as_str));
                 }
-                if c.decision && c.ended.is_none() {
+                if c.decision && c.asks() {
                     decisions_open += 1;
                 }
             }
@@ -1052,6 +1090,11 @@ fn build_mode(
         cards,
         log,
         error: None,
+        next_due: tasks
+            .iter()
+            .filter(|t| t.open())
+            .filter_map(|t| t.wait.filter(|&w| w > now))
+            .min(),
     }
 }
 
@@ -1148,6 +1191,23 @@ pub(crate) mod tests {
     fn snap() -> Snapshot {
         let notes = HashSet::from(["play".to_string()]);
         build(&world(), &notes, &Rules::default(), NOW, Zone::Fixed(0))
+    }
+
+    #[test]
+    fn a_reading_ages_by_the_clock() {
+        let mut s = Snapshot {
+            now: 10 * DAY + 100,
+            ..Default::default()
+        };
+        assert!(!s.outdated(s.now + 3_600));
+        assert!(s.outdated(11 * DAY), "a new day");
+        s.next_due = Some(s.now + 50);
+        assert!(!s.outdated(s.now + 49));
+        assert!(s.outdated(s.now + 50), "a parked task is due");
+        s.next_due = None;
+        s.error = Some("no".into());
+        assert!(!s.outdated(s.now + 59));
+        assert!(s.outdated(s.now + Snapshot::RETRY), "worth another try");
     }
 
     #[test]

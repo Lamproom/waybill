@@ -2,7 +2,9 @@
 //! claim: a small file in the runtime directory naming the session that
 //! started the task. The runtime directory does not survive a reboot and a
 //! claim does not outlive its process, so a started task whose claim is dead
-//! is a start somebody left behind.
+//! is a start somebody left behind. A task the user started by hand is
+//! theirs until they stop it, so that claim is kept in the state directory,
+//! which does survive one.
 
 use crate::model::{Lane, Snapshot};
 use crate::process;
@@ -70,15 +72,25 @@ pub fn dir() -> PathBuf {
     crate::paths::runtime_dir().join("claims")
 }
 
+/// Where the claims of tasks the user started by hand are.
+pub fn person_dir() -> PathBuf {
+    crate::paths::state_dir().join("claims")
+}
+
+/// Every folder claims are in, for whoever watches them.
+pub fn dirs() -> [PathBuf; 2] {
+    [dir(), person_dir()]
+}
+
 fn path(dir: &Path, uuid: &str) -> PathBuf {
     dir.join(format!("{uuid}.json"))
 }
 
 pub fn write_in(dir: &Path, c: &Claim) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    std::fs::write(
-        path(dir, &c.uuid),
-        serde_json::to_string(c).unwrap_or_default(),
+    crate::paths::write_whole(
+        &path(dir, &c.uuid),
+        &serde_json::to_string(c).unwrap_or_default(),
     )
 }
 
@@ -95,16 +107,20 @@ pub fn list_in(dir: &Path) -> Vec<Claim> {
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
         .filter_map(|e| serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok())
         .collect()
 }
 
 pub fn list() -> Vec<Claim> {
-    list_in(&dir())
+    let mut all = list_in(&dir());
+    all.extend(list_in(&person_dir()));
+    all
 }
 
 pub fn remove(uuid: &str) {
     remove_in(&dir(), uuid);
+    remove_in(&person_dir(), uuid);
 }
 
 /// Agents, which are the session wherever they are in the chain: a launcher
@@ -225,6 +241,19 @@ fn head(path: &Path) -> Option<String> {
         .map(String::from)
 }
 
+/// The harness's name for the session this runs in, or nothing.
+fn session() -> String {
+    [
+        "WAYBILL_SESSION",
+        "T3CODE_THREAD_ID",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_SESSION_ID",
+    ]
+    .iter()
+    .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
+    .unwrap_or_default()
+}
+
 /// Claims `uuid` for the session that ran this command.
 pub fn take(uuid: &str, now: i64) -> Claim {
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -245,22 +274,22 @@ pub fn take(uuid: &str, now: i64) -> Claim {
         pid: found.as_ref().map(|f| f.0),
         born: found.as_ref().map(|f| f.1),
         who,
-        session: ["WAYBILL_SESSION", "T3CODE_THREAD_ID", "CLAUDE_SESSION_ID"]
-            .iter()
-            .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
-            .unwrap_or_default(),
+        session: session(),
         cwd: cwd.to_string_lossy().into_owned(),
         since: now,
         touched: now,
         ns: process::namespace(),
         person: false,
     };
+    // One holder: the user's own claim ends when a session takes the task.
+    remove_in(&person_dir(), uuid);
     let _ = write_in(&dir(), &claim);
     claim
 }
 
 /// Claims `uuid` for a person rather than a process: the board does this
-/// when the user starts a task by hand. It lives until they stop it.
+/// when the user starts a task by hand. It lives until they stop it, through
+/// a reboot too.
 pub fn take_as(uuid: &str, who: &str, now: i64) -> Claim {
     let claim = Claim {
         uuid: uuid.to_string(),
@@ -274,16 +303,53 @@ pub fn take_as(uuid: &str, who: &str, now: i64) -> Claim {
         ns: String::new(),
         person: true,
     };
-    let _ = write_in(&dir(), &claim);
+    remove_in(&dir(), uuid);
+    let _ = write_in(&person_dir(), &claim);
     claim
 }
 
 /// Marks the claim as still in use.
 pub fn touch(uuid: &str, now: i64) {
-    if let Some(mut c) = read_in(&dir(), uuid) {
-        c.touched = now;
-        let _ = write_in(&dir(), &c);
+    for dir in [dir(), person_dir()] {
+        if let Some(mut c) = read_in(&dir, uuid) {
+            c.touched = now;
+            let _ = write_in(&dir, &c);
+        }
     }
+}
+
+/// `touch`, from the session at work on the task. One that was restarted
+/// runs under a new process: when the claim names this session and its old
+/// process is gone, the claim moves to the new one.
+pub fn keep(uuid: &str, now: i64) {
+    if let Some(c) = read_in(&dir(), uuid)
+        && let Some(moved) = resumed(&c, &session(), now, holder)
+    {
+        let _ = write_in(&dir(), &moved);
+        return;
+    }
+    touch(uuid, now);
+}
+
+/// The claim under the process `found` names, when `session` made it and
+/// the process it had is gone.
+fn resumed(
+    c: &Claim,
+    session: &str,
+    now: i64,
+    found: impl FnOnce() -> Option<(i32, u64, String)>,
+) -> Option<Claim> {
+    if c.person || session.is_empty() || c.session != session || alive(c, now) {
+        return None;
+    }
+    let found = found();
+    Some(Claim {
+        pid: found.as_ref().map(|f| f.0),
+        born: found.as_ref().map(|f| f.1),
+        ns: process::namespace(),
+        touched: now,
+        ..c.clone()
+    })
 }
 
 /// Whether the claim's holder still has the task: a person until they stop
@@ -378,6 +444,30 @@ mod tests {
             ns: String::new(),
             person: false,
         }
+    }
+
+    #[test]
+    fn a_resumed_session_keeps_its_task() {
+        // Its old process is gone.
+        let old = Claim {
+            pid: Some(i32::MAX),
+            born: Some(1),
+            ..claim()
+        };
+        let me = std::process::id() as i32;
+        let here = || process::stat(me).map(|(comm, _, born)| (me, born, comm));
+        let moved = resumed(&old, "thread-7", 2_000, here).unwrap();
+        assert!(alive(&moved, 2_000));
+        assert_eq!((moved.since, moved.touched), (1_000, 2_000));
+        // Another session, or one with no name, does not take it over.
+        assert_eq!(resumed(&old, "thread-8", 2_000, here), None);
+        let nameless = Claim {
+            session: String::new(),
+            ..old.clone()
+        };
+        assert_eq!(resumed(&nameless, "", 2_000, here), None);
+        // Nor does a second process of a session that still runs.
+        assert_eq!(resumed(&moved, "thread-7", 3_000, here), None);
     }
 
     #[test]

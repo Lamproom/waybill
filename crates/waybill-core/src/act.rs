@@ -466,7 +466,8 @@ pub fn write_note(dir: &Path, uuid: &str, text: &str) -> anyhow::Result<()> {
     let mut text = text.trim_end().to_string();
     text.push('\n');
     let path = note_path(dir, uuid);
-    std::fs::write(&path, text).with_context(|| format!("could not write {}", path.display()))
+    crate::paths::write_whole(&path, &text)
+        .with_context(|| format!("could not write {}", path.display()))
 }
 
 /// Saves a note the user edited from `base`, what it said when they opened

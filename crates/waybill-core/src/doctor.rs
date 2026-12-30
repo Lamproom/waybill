@@ -101,7 +101,7 @@ pub fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
 fn get(cfg: &Config, name: &str) -> anyhow::Result<String> {
     let mut c = crate::load::command(cfg)?;
     c.args(["_get", name]);
-    Ok(crate::load::run(c)?.trim().to_string())
+    Ok(crate::load::read(c)?.trim().to_string())
 }
 
 /// Taskwarrior and its database: the binary and its version, the data
@@ -111,7 +111,7 @@ pub fn taskwarrior(cfg: &Config) -> Vec<Check> {
     let mut out = vec![];
     let version = crate::load::command(cfg).and_then(|mut c| {
         c.arg("_version");
-        crate::load::run(c)
+        crate::load::read(c)
     });
     let program = cfg.task.command.split_whitespace().next().unwrap_or("");
     match version.map(|v| (parse_version(&v), v)) {
@@ -269,12 +269,12 @@ fn program_is(argv: &[String], name: &str) -> bool {
         .is_some_and(|n| n == name)
 }
 
-/// What is running: waybar or gantry-bar, and the `waybill bar` module under it.
-pub fn running(procs: &[Vec<String>]) -> (bool, bool) {
+/// What is running: the bar's program, and the `waybill bar` module under it.
+pub fn running(procs: &[Vec<String>]) -> (Option<&'static str>, bool) {
     (
-        procs
-            .iter()
-            .any(|a| program_is(a, "waybar") || program_is(a, "gantry-bar")),
+        ["gantry-bar", "waybar"]
+            .into_iter()
+            .find(|name| procs.iter().any(|a| program_is(a, name))),
         procs
             .iter()
             .any(|a| program_is(a, "waybill") && a.get(1).is_some_and(|w| w == "bar")),
@@ -293,10 +293,29 @@ pub fn not_here(os: &str) -> Check {
     )
 }
 
-/// The waybar module: in the config, and running.
-pub fn waybar() -> Vec<Check> {
+/// The bar that shows the lamp: Gantry when it runs, else Waybar and its
+/// module.
+pub fn bar() -> Vec<Check> {
+    bar_checks(&processes(Path::new("/proc")), waybar_config())
+}
+
+fn bar_checks(procs: &[Vec<String>], config: Option<PathBuf>) -> Vec<Check> {
+    let (bar, module) = running(procs);
+    if bar == Some("gantry-bar") {
+        // Gantry runs its lamps itself; a Waybar config left behind says
+        // nothing about it.
+        return vec![if module {
+            Check::ok("bar", "gantry-bar is running, with `waybill bar` under it")
+        } else {
+            Check::fail(
+                "bar",
+                "gantry-bar is running, but no `waybill bar` is; see its lamps in \
+                 gantry.toml",
+            )
+        }];
+    }
     let mut out = vec![];
-    match waybar_config() {
+    match config {
         Some(p) => {
             let text = std::fs::read_to_string(&p).unwrap_or_default();
             let detail = match module_in(&text) {
@@ -316,14 +335,13 @@ pub fn waybar() -> Vec<Check> {
         }
         None => out.push(Check::info("waybar config", "not found")),
     }
-    let (bar, module) = running(&processes(Path::new("/proc")));
     out.push(match (bar, module) {
-        (true, true) => Check::ok("waybar", "running, with `waybill bar` under it"),
-        (true, false) => Check::fail(
-            "waybar",
-            "running, but no `waybill bar` is; reload waybar (SIGUSR2)",
+        (Some(_), true) => Check::ok("bar", "waybar is running, with `waybill bar` under it"),
+        (Some(_), false) => Check::fail(
+            "bar",
+            "waybar is running, but no `waybill bar` is; reload waybar (SIGUSR2)",
         ),
-        (false, _) => Check::info("waybar", "not running; the lamp shows when it is"),
+        (None, _) => Check::info("bar", "none is running; the lamp shows when one is"),
     });
     out
 }
@@ -525,11 +543,25 @@ mod tests {
             argv("/home/me/.local/bin/waybill bar"),
             argv("/home/me/.local/bin/waybill-board --drawer"),
         ];
-        assert_eq!(running(&procs), (true, true));
-        assert_eq!(running(&procs[..1]), (true, false));
+        assert_eq!(running(&procs), (Some("waybar"), true));
+        assert_eq!(running(&procs[..1]), (Some("waybar"), false));
         // The board is not the module, and `waybill bar` alone is no bar.
-        assert_eq!(running(&procs[2..]), (false, false));
-        assert_eq!(running(&procs[1..2]), (false, true));
+        assert_eq!(running(&procs[2..]), (None, false));
+        assert_eq!(running(&procs[1..2]), (None, true));
+    }
+
+    #[test]
+    fn a_waybar_config_left_behind_does_not_fail_gantry() {
+        let argv = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        let old = std::env::temp_dir().join(format!("waybill-bar-{}.jsonc", std::process::id()));
+        std::fs::write(&old, "{ \"modules-right\": [\"clock\"] }").unwrap();
+        let gantry = [argv("/usr/bin/gantry-bar"), argv("/usr/bin/waybill bar")];
+        let checks = bar_checks(&gantry, Some(old.clone()));
+        assert!(!failed(&checks), "{checks:?}");
+        assert!(checks[0].detail.contains("gantry-bar"));
+        // Under Waybar the same file is what is wrong.
+        assert!(failed(&bar_checks(&[argv("waybar")], Some(old.clone()))));
+        let _ = std::fs::remove_file(&old);
     }
 
     #[test]

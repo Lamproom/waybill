@@ -558,7 +558,7 @@ pub fn visit(desk: &Desk, id: &str, text: &str, now: i64) -> anyhow::Result<Name
     let snap = desk.snapshot_light(now)?;
     let card = resolve(&snap, id)?;
     act::annotate(&desk.cfg, &card.uuid, text)?;
-    claim::touch(&card.uuid, now);
+    claim::keep(&card.uuid, now);
     Ok(Named::from(card))
 }
 
@@ -616,7 +616,7 @@ pub fn edit(
         &card.uuid,
         &format!("edited: {}", words.join(", ")),
     )?;
-    claim::touch(&card.uuid, now);
+    claim::keep(&card.uuid, now);
     let mut task = Named::from(card);
     if let Some(Change::Title(t)) = changes.iter().rev().find(|c| matches!(c, Change::Title(_))) {
         task.title = act::one_line(t);
@@ -717,7 +717,7 @@ pub fn note(desk: &Desk, id: &str, edit: NoteEdit, now: i64) -> anyhow::Result<N
         }
     };
     if changed.is_some() {
-        claim::touch(&card.uuid, now);
+        claim::keep(&card.uuid, now);
     }
     let text = act::read_note(dir, &card.uuid);
     Ok(Noted {
@@ -1003,7 +1003,7 @@ pub fn heads_up(
         &card.uuid,
         &format!("went ahead: {}: {pick}", question.trim()),
     )?;
-    claim::touch(&card.uuid, now);
+    claim::keep(&card.uuid, now);
     Ok(Asked {
         uuid: card.uuid.clone(),
         title: card.title.clone(),

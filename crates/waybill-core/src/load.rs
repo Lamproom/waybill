@@ -9,6 +9,7 @@ use anyhow::{Context, bail};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 fn command_uses_default_taskrc(program: &str, args: &[&str]) -> bool {
     let is_task = Path::new(program)
@@ -100,6 +101,67 @@ pub(crate) fn command(cfg: &Config) -> anyhow::Result<Command> {
         "rc.json.array=on",
     ]);
     Ok(c)
+}
+
+/// How long a command that only reads may take. A hook or a lock that never
+/// lets go would otherwise leave every screen on its last state for good.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Runs a command that only reads the list, and gives up on it after a
+/// while. One that writes is left to finish: stopping it halfway could leave
+/// half a change.
+pub(crate) fn read(c: Command) -> anyhow::Result<String> {
+    read_within(c, PATIENCE)
+}
+
+fn read_within(mut c: Command, patience: Duration) -> anyhow::Result<String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut child = c
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("could not run {:?}", c.get_program()))?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let drain = |pipe: Option<Box<dyn Read + Send>>, first: bool| {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut bytes);
+            }
+            let _ = tx.send((first, bytes));
+        });
+    };
+    drain(child.stdout.take().map(|p| Box::new(p) as _), true);
+    drain(child.stderr.take().map(|p| Box::new(p) as _), false);
+    let until = Instant::now() + patience;
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    for _ in 0..2 {
+        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok((true, bytes)) => stdout = bytes,
+            Ok((false, bytes)) => stderr = bytes,
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!(
+                    "{:?} did not answer in {} seconds",
+                    c.get_program(),
+                    patience.as_secs()
+                );
+            }
+        }
+    }
+    let status = child.wait()?;
+    checked(
+        &c,
+        std::process::Output {
+            status,
+            stdout,
+            stderr,
+        },
+    )
 }
 
 pub(crate) fn run(mut c: Command) -> anyhow::Result<String> {
@@ -206,7 +268,7 @@ pub(crate) fn export_command(cfg: &Config, filter: &[&str]) -> anyhow::Result<Co
 /// Tasks matching a Taskwarrior filter expression.
 pub fn export_filtered(cfg: &Config, filter: &[&str]) -> anyhow::Result<Vec<Task>> {
     let c = export_command(cfg, filter)?;
-    crate::task::parse(&run(c)?).context("task export did not print the JSON Waybill reads")
+    crate::task::parse(&read(c)?).context("task export did not print the JSON Waybill reads")
 }
 
 /// Every task Taskwarrior knows.
@@ -249,7 +311,7 @@ pub(crate) fn export_raw(cfg: &Config, uuid: &str) -> anyhow::Result<serde_json:
 pub fn data_dir(cfg: &Config) -> Option<PathBuf> {
     let mut c = command(cfg).ok()?;
     c.args(["_get", "rc.data.location"]);
-    let out = run(c).ok()?;
+    let out = read(c).ok()?;
     let dir = out.trim();
     (!dir.is_empty()).then(|| crate::paths::expand(dir))
 }
@@ -304,9 +366,25 @@ pub fn rules(cfg: &Config) -> Rules {
     }
 }
 
+/// What the screens show when the config did not load. Its defaults name
+/// other tags and maybe another list, so what they would draw could say that
+/// nothing waits on the user when something does.
+fn unconfigured(cfg: &Config, now: i64, zone: Zone) -> Option<Snapshot> {
+    let why = cfg.broken.as_deref()?;
+    let file = crate::paths::tilde(&crate::paths::config_file());
+    Some(Snapshot::failed(
+        now,
+        zone,
+        format!("{file} did not load: {}", why.trim()),
+    ))
+}
+
 /// The whole read: filtered 43-day export, notes, model. A failure comes back
 /// as a snapshot that says why, so the board has something to show.
 pub fn snapshot(cfg: &Config, notes: Option<&Path>, now: i64, zone: Zone) -> Snapshot {
+    if let Some(s) = unconfigured(cfg, now, zone) {
+        return s;
+    }
     match export_board(cfg) {
         Ok(tasks) => {
             let noted = notes.map(noted).unwrap_or_default();
@@ -338,20 +416,13 @@ pub fn snapshot_light(cfg: &Config, now: i64, zone: Zone) -> Snapshot {
 /// Minimal read for `waybill bar`: open tasks plus today's closes, skipping
 /// lines, log, pulse history, and scanning the notes directory. Reads only
 /// open decision notes directly so `Verdict::Picks` vs `Verdict::Send` stays
-/// exact. Also returns the earliest future `wait` timestamp on an open task.
-pub fn bar_snapshot(
-    cfg: &Config,
-    notes: Option<&Path>,
-    now: i64,
-    zone: Zone,
-) -> (Snapshot, Option<i64>) {
+/// exact.
+pub fn bar_snapshot(cfg: &Config, notes: Option<&Path>, now: i64, zone: Zone) -> Snapshot {
+    if let Some(s) = unconfigured(cfg, now, zone) {
+        return s;
+    }
     match export_bar(cfg) {
         Ok(tasks) => {
-            let next_wait = tasks
-                .iter()
-                .filter(|t| t.open())
-                .filter_map(|t| t.wait.filter(|&w| w > now))
-                .min();
             let mut snap = crate::model::build_bar(&tasks, &rules(cfg), now, zone);
             crate::claim::apply(&mut snap, &crate::claim::list(), crate::claim::boot_time());
             if let Some(dir) = notes {
@@ -365,15 +436,32 @@ pub fn bar_snapshot(
                     }
                 }
             }
-            (snap, next_wait)
+            snap
         }
-        Err(e) => (Snapshot::failed(now, zone, format!("{e:#}")), None),
+        Err(e) => Snapshot::failed(now, zone, format!("{e:#}")),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_that_hangs_is_given_up_on() {
+        let sh = |script: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", script]);
+            c
+        };
+        let started = Instant::now();
+        // The sleeper keeps the pipes open after the shell itself is gone.
+        let e = read_within(sh("sleep 20 & wait"), Duration::from_millis(200)).unwrap_err();
+        assert!(e.to_string().contains("did not answer"), "{e}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(read(sh("echo hi")).unwrap(), "hi\n");
+        assert!(read(sh("echo no >&2; exit 3")).is_err());
+    }
 
     #[test]
     fn filtered_export_preserves_command_flags_and_filter_order() {

@@ -102,7 +102,41 @@ fn local_offset(ts: i64) -> i64 {
     }
 }
 
-#[cfg(not(unix))]
+/// The offset Windows gives the moment `ts`, by its rules for that year.
+#[cfg(windows)]
+fn local_offset(ts: i64) -> i64 {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{
+        FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
+    };
+    // A FILETIME counts tenths of microseconds from 1601.
+    const EPOCH: i64 = 11_644_473_600;
+    const TICKS: i64 = 10_000_000;
+    let Ok(ticks) = u64::try_from((ts + EPOCH).saturating_mul(TICKS)) else {
+        return 0;
+    };
+    let utc = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    // SAFETY: each call reads one of these and writes another, and all of
+    // them outlive it. A null time zone means the machine's own.
+    let local = unsafe {
+        let mut at: SYSTEMTIME = std::mem::zeroed();
+        let mut there: SYSTEMTIME = std::mem::zeroed();
+        let mut out: FILETIME = std::mem::zeroed();
+        if FileTimeToSystemTime(&utc, &mut at) == 0
+            || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &at, &mut there) == 0
+            || SystemTimeToFileTime(&there, &mut out) == 0
+        {
+            return 0;
+        }
+        (i64::from(out.dwHighDateTime) << 32) | i64::from(out.dwLowDateTime)
+    };
+    local / TICKS - EPOCH - ts
+}
+
+#[cfg(not(any(unix, windows)))]
 fn local_offset(_ts: i64) -> i64 {
     0
 }
