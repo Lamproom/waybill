@@ -405,16 +405,17 @@ impl BoardView {
                 .append(&label("No project has an open task.", &["empty"]));
         }
         *self.bars.borrow_mut() = bars;
-        *self.first_send.borrow_mut() = r
-            .rows
-            .iter()
-            .find(|g| g.verdict == Verdict::Send)
-            .map(|g| (g.project.clone(), g.trusted));
     }
 
     pub fn set(&self, s: &Rc<Snapshot>) {
         *self.snap.borrow_mut() = s.clone();
         self.stale.set([true; 2]);
+        // `g` sends it from the lanes as well, with the projects not drawn.
+        *self.first_send.borrow_mut() = plan::roster(s)
+            .rows
+            .iter()
+            .find(|g| g.verdict == Verdict::Send)
+            .map(|g| (g.project.clone(), g.trusted));
         // Read by a drop, which can be on its way while the list changes.
         *self.standing.borrow_mut() = s
             .cards
