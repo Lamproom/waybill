@@ -1123,12 +1123,21 @@ fn a_question_asked_twice_is_overturned_where_the_option_is() {
 fn a_list_that_has_gone_is_not_an_empty_one() {
     let Some(dir) = scratch("gone") else { return };
     let desk = full(&dir);
-    file(&desk, "Pick the database", &["me", "decision"]);
+    let card = file(&desk, "Pick the database", &["me", "decision"]);
     let data = dir.join("data");
     assert_eq!(waybill_core::load::data_dir(&desk.cfg), Some(data.clone()));
     std::fs::rename(&data, dir.join("elsewhere")).unwrap();
     let snap = desk.snapshot_light(clock::now());
     says(snap.map(|s| s.cards.len()), "no task list");
+    // Nor does what is still said about its card from an open screen.
+    let visit = Action::Visit(card.clone(), "tried it".into());
+    says(say::perform(&desk, visit, clock::now()), "no task list");
+    let note = Action::SaveNote {
+        uuid: card,
+        text: "# Pick the database".into(),
+        base: String::new(),
+    };
+    says(say::perform(&desk, note, clock::now()), "no task list");
     let now = clock::now();
     let board = waybill_core::load::snapshot(&desk.cfg, desk.notes.as_deref(), now, desk.zone);
     assert!(board.error.is_some());

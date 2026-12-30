@@ -104,7 +104,7 @@ fn exact(
 ) -> anyhow::Result<()> {
     let mut task = crate::load::export_raw(cfg, uuid)?;
     fix(&mut task).context("the task did not read back as it was written")?;
-    let mut c = crate::load::command(cfg)?;
+    let mut c = crate::load::command_on_a_list(cfg)?;
     c.args(["import", "-"]);
     crate::load::run_with(c, &serde_json::to_string(&[task])?).map(drop)
 }
@@ -190,11 +190,11 @@ fn on(cfg: &Config, uuid: &str, args: &[&str]) -> anyhow::Result<String> {
         bail!("{uuid:?} is not a task uuid");
     }
     let _one = lock(cfg)?;
-    let mut c = crate::load::command(cfg)?;
+    let mut c = crate::load::command_on_a_list(cfg)?;
     c.args(["rc.bulk=0", "rc.recurrence.confirmation=no"]);
     c.arg(uuid);
     c.args(args);
-    crate::load::run(c)
+    crate::load::or_no_list(crate::load::run(c))
 }
 
 /// Starts an open task. Taskwarrior would reopen a closed one, so the

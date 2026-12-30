@@ -102,8 +102,10 @@ uuid and never by id.
 `rc.exit.on.missing.db=on` matters as much: Taskwarrior otherwise makes an
 empty database wherever it finds none, so a disk that is not mounted or a
 folder that moved would read as an empty list with a calm lamp, and the next
-task would go in it. A read says there is no list instead (`load::NoList`).
-The first task added makes one.
+task would go in it. A read says there is no list instead (`load::NoList`),
+and so does anything said about a card that is still on a screen. The first
+task added makes one, and nothing else does. A config that did not load runs
+no `task` command at all.
 
 `task.command` may carry arguments (`task rc:~/work.taskrc`). On a fresh
 machine with no `TASKRC`, no `rc:` override in `task.command`, and neither

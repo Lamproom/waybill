@@ -90,7 +90,12 @@ fn ensure_default_taskrc(program: &str, args: &[&str]) {
     }
 }
 
+/// A `task` command, as `task.command` has it. A config that did not load
+/// runs none: its defaults may name another list, or make one.
 pub(crate) fn command(cfg: &Config) -> anyhow::Result<Command> {
+    if let Some(why) = unloaded(cfg) {
+        bail!(why);
+    }
     let mut words = cfg.task.command.split_whitespace();
     let Some(program) = words.next() else {
         bail!("task.command is empty");
@@ -109,9 +114,10 @@ pub(crate) fn command(cfg: &Config) -> anyhow::Result<Command> {
     Ok(c)
 }
 
-/// A command that reads the list and must not make one: Taskwarrior would
-/// otherwise put an empty database where the folder has gone (a disk not
-/// mounted, a folder moved), and every screen would say all is calm.
+/// A command for the list there is, which must not make one: Taskwarrior
+/// would otherwise put an empty database where the folder has gone (a disk
+/// not mounted, a folder moved), and every screen would say all is calm.
+/// Only adding a task makes a list.
 pub(crate) fn command_on_a_list(cfg: &Config) -> anyhow::Result<Command> {
     let mut c = command(cfg)?;
     c.arg("rc.exit.on.missing.db=on");
@@ -139,6 +145,14 @@ impl std::error::Error for NoList {}
 pub(crate) fn no_list(why: &anyhow::Error) -> Option<PathBuf> {
     let db = no_list_in(&format!("{why:#}"))?;
     (!db.exists()).then(|| db.parent().map(Path::to_path_buf))?
+}
+
+/// Says so in Waybill's words when a command failed for want of a list.
+pub(crate) fn or_no_list(said: anyhow::Result<String>) -> anyhow::Result<String> {
+    said.map_err(|e| match no_list(&e) {
+        Some(dir) => NoList(dir).into(),
+        None => e,
+    })
 }
 
 /// The database Taskwarrior says it could not open.
@@ -351,16 +365,9 @@ pub(crate) fn export_command(cfg: &Config, filter: &[&str]) -> anyhow::Result<Co
     Ok(c)
 }
 
-/// Tasks matching a Taskwarrior filter expression. A config that did not
-/// load reads nothing: its defaults may name another list.
+/// Tasks matching a Taskwarrior filter expression.
 pub fn export_filtered(cfg: &Config, filter: &[&str]) -> anyhow::Result<Vec<Task>> {
-    if let Some(why) = unloaded(cfg) {
-        bail!(why);
-    }
-    let said = read(export_command(cfg, filter)?).map_err(|e| match no_list(&e) {
-        Some(dir) => NoList(dir).into(),
-        None => e,
-    })?;
+    let said = or_no_list(read(export_command(cfg, filter)?))?;
     crate::task::parse(&said).context("task export did not print the JSON Waybill reads")
 }
 
@@ -391,9 +398,10 @@ pub fn export_open(cfg: &Config) -> anyhow::Result<Vec<Task>> {
 
 /// One task as Taskwarrior exports it, every field kept.
 pub(crate) fn export_raw(cfg: &Config, uuid: &str) -> anyhow::Result<serde_json::Value> {
-    let mut c = command(cfg)?;
+    let mut c = command_on_a_list(cfg)?;
     c.args([uuid, "export"]);
-    let all: Vec<serde_json::Value> = serde_json::from_str(&crate::task::printable(&run(c)?))
+    let said = or_no_list(run(c))?;
+    let all: Vec<serde_json::Value> = serde_json::from_str(&crate::task::printable(&said))
         .context("task export did not print the JSON Waybill reads")?;
     all.into_iter()
         .next()
@@ -535,7 +543,7 @@ fn unconfigured(cfg: &Config, now: i64, zone: Zone) -> Option<Snapshot> {
 }
 
 /// Why the config did not load, when it did not.
-fn unloaded(cfg: &Config) -> Option<String> {
+pub(crate) fn unloaded(cfg: &Config) -> Option<String> {
     let why = cfg.broken.as_deref()?;
     let file = crate::paths::tilde(&crate::paths::config_file());
     Some(format!("{file} did not load: {}", why.trim()))

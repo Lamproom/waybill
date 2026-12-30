@@ -11,7 +11,7 @@ use crate::model::{Card, Lane, Outcome, Snapshot, Visit};
 use crate::task::Task;
 use anyhow::{Context, bail};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A config and where its notes live.
 pub struct Desk {
@@ -248,6 +248,14 @@ impl Desk {
             notes,
             zone: Zone::Local,
         }
+    }
+
+    /// The folder of notes, or why there is none.
+    pub fn notes_dir(&self) -> anyhow::Result<&Path> {
+        if let Some(why) = crate::load::unloaded(&self.cfg) {
+            bail!(why);
+        }
+        self.notes.as_deref().context("there is no notes folder")
     }
 
     pub fn snapshot(&self, now: i64) -> anyhow::Result<Snapshot> {
@@ -712,7 +720,7 @@ fn waiting_section(card: &Card, old: &str, new: &str) -> Option<String> {
 /// Looks at, replaces or adds to a task's note. A note that does not open
 /// with a heading gets the card title as one, as `add` does.
 pub fn note(desk: &Desk, id: &str, edit: NoteEdit, now: i64) -> anyhow::Result<Noted> {
-    let dir = desk.notes.as_ref().context("there is no notes folder")?;
+    let dir = desk.notes_dir()?;
     let _one = match edit {
         NoteEdit::Look => None,
         _ => Some(desk.lock()?),
@@ -858,10 +866,7 @@ pub fn drop(
 /// decision, with its options in the note.
 pub fn ask_new(desk: &Desk, mut new: NewTask, ask: &Ask) -> anyhow::Result<Asked> {
     let section = ask.section()?;
-    let dir = desk
-        .notes
-        .as_ref()
-        .context("there is no notes folder to write the options in")?;
+    let dir = desk.notes_dir()?;
     if let Some(p) = &new.project {
         act::project_word(p)?;
     }
@@ -893,10 +898,7 @@ pub fn ask_new(desk: &Desk, mut new: NewTask, ask: &Ask) -> anyhow::Result<Asked
 /// put back first: it waits on the user now, and no session holds it.
 pub fn ask_about(desk: &Desk, id: &str, ask: &Ask, now: i64) -> anyhow::Result<Asked> {
     let options = ask.section()?;
-    let dir = desk
-        .notes
-        .as_ref()
-        .context("there is no notes folder to write the options in")?;
+    let dir = desk.notes_dir()?;
     let _one = desk.lock()?;
     let snap = desk.snapshot_light(now)?;
     let card = open_card(&snap, id)?;
@@ -1021,10 +1023,7 @@ pub fn heads_up(
     let pick = options[0].as_str();
     let flag = Change::AddTag(desk.cfg.tags.heads_up.clone());
     act::check(std::slice::from_ref(&flag))?;
-    let dir = desk
-        .notes
-        .as_ref()
-        .context("there is no notes folder to write the heads-up in")?;
+    let dir = desk.notes_dir()?;
     let _one = desk.lock()?;
     let snap = desk.snapshot_light(now)?;
     let card = resolve(&snap, id)?;
@@ -1058,7 +1057,7 @@ fn close_heads_ups(
     card: &Card,
     close: impl Fn(&crate::note::HeadsUp) -> Option<String>,
 ) -> anyhow::Result<Vec<crate::note::HeadsUp>> {
-    let dir = desk.notes.as_ref().context("there is no notes folder")?;
+    let dir = desk.notes_dir()?;
     let mut md = act::note_text(dir, &card.uuid)?.unwrap_or_default();
     let open: Vec<crate::note::HeadsUp> = crate::note::heads_ups(&md)
         .into_iter()
@@ -1148,7 +1147,7 @@ pub fn overturn(desk: &Desk, id: &str, option: &str, now: i64) -> anyhow::Result
     let _one = desk.lock()?;
     let snap = desk.snapshot_light(now)?;
     let card = resolve(&snap, id)?;
-    let dir = desk.notes.as_ref().context("there is no notes folder")?;
+    let dir = desk.notes_dir()?;
     let md = act::note_text(dir, &card.uuid)?.unwrap_or_default();
     // Compared whole, with the question and without it: an option or a
     // question may hold the mark between them.

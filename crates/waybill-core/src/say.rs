@@ -10,7 +10,6 @@ use crate::claim;
 use crate::clock;
 use crate::model::{Card, Lane, Outcome};
 use serde::Serialize;
-use std::path::Path;
 
 /// The six views, in the order of their keys (`0` for Now, `1`-`5` for the rest).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,12 +124,6 @@ fn signed(desk: &Desk, text: &str) -> String {
     } else {
         format!("{you}: {}", text.trim())
     }
-}
-
-fn notes(desk: &Desk) -> anyhow::Result<&Path> {
-    desk.notes
-        .as_deref()
-        .ok_or_else(|| anyhow::anyhow!("there is no notes folder"))
 }
 
 /// Runs one action and says what happened.
@@ -281,7 +274,10 @@ pub fn perform(desk: &Desk, action: Action, now: i64) -> anyhow::Result<String> 
             format!("Overturned: {}. Filed: {}", o.now, o.follow_up.title)
         }
         Action::SaveNote { uuid, text, base } => {
-            if act::save_note(notes(desk)?, &uuid, &text, &base)? {
+            // A list that has gone would get its folder back with nothing in
+            // it but this note.
+            crate::load::export_raw(cfg, &uuid)?;
+            if act::save_note(desk.notes_dir()?, &uuid, &text, &base)? {
                 "Note saved, with what was added while you wrote".into()
             } else {
                 "Note saved".into()
@@ -300,7 +296,7 @@ pub fn perform(desk: &Desk, action: Action, now: i64) -> anyhow::Result<String> 
             }
             let uuid = act::add(cfg, &new)?;
             if !note.trim().is_empty() {
-                act::write_note(notes(desk)?, &uuid, &agent::headed(&new.title, &note))?;
+                act::write_note(desk.notes_dir()?, &uuid, &agent::headed(&new.title, &note))?;
             }
             format!("Added: {}", new.title.trim())
         }
