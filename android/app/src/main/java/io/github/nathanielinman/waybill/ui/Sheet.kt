@@ -116,13 +116,18 @@ private fun rememberFor(owner: String, sent: () -> Boolean = { false }): Mutable
     ),
 ) { mutableStateOf(null) }
 
-/** A one-line prompt for a button that asks first ("A closing line, or just Enter"). */
+/**
+ * A one-line prompt for a button that asks first ("A closing line, or just
+ * Enter"). While its words are [sent] they cannot be sent again.
+ */
 @Composable
-fun Prompt(owner: String, hint: String, busy: Boolean, sent: () -> Boolean, onEdit: () -> Unit, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
+fun Prompt(owner: String, hint: String, sent: () -> Boolean, onEdit: () -> Unit, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
     val c = LocalColors.current
     var kept by rememberFor(owner, sent)
     val text = kept.orEmpty()
-    val send = { if (!busy) onSubmit(text) }
+    // As it stands at the press, which may come before the next redraw.
+    val send = { if (!sent()) onSubmit(kept.orEmpty()) }
+    val busy = sent()
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.well)
             .border(1.dp, c.accent, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
@@ -295,7 +300,7 @@ fun CardSheet(screen: Screen, card: Card, page: Page?, acts: Acts, onClose: () -
             asking?.let { o ->
                 // The words stay until the desk has them.
                 Prompt(
-                    "${card.uuid} ${o.words}", o.ask.orEmpty(), status.busy, sent = { onItsWay != null },
+                    "${card.uuid} ${o.words}", o.ask.orEmpty(), sent = { onItsWay != null },
                     onEdit = { onItsWay = null },
                     onSubmit = { line ->
                         val mine = Any()

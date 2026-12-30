@@ -43,7 +43,6 @@ data class Status(
     /** Why what you said was not done; it stays until you do something else. */
     val problem: String? = null,
     val line: String? = null,
-    val busy: Boolean = false,
     /** Why the desk is not heard from, until it is. */
     val away: String? = null,
 ) {
@@ -144,7 +143,7 @@ fun SlashLine(screen: Screen, openCard: String?, acts: Acts, status: Status) {
                         if (said.isNotBlank() && said != sent) {
                             sent = said
                             acts.say(said.trim(), openCard) { went ->
-                                sent = null
+                                if (sent == said) sent = null
                                 if (went && text == said) text = ""
                             }
                         }

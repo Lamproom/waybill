@@ -355,7 +355,6 @@ class DeskTest {
         m.say("start", "u1") { went += it }
         m.say("start", "u2") { went += it }
         run(3_000) { went.size == 1 }
-        assertTrue(m.state.value.status.busy)
         second.countDown()
         run(3_000) { went.size == 2 }
         assertEquals("\"Card one\" is already started", m.state.value.status.wrong)

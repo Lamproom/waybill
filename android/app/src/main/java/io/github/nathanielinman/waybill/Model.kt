@@ -176,7 +176,7 @@ class Model(app: Application) : AndroidViewModel(app) {
         val api = api() ?: return done(false)
         if (words.any { it in sending }) return done(false)
         sending += words
-        _state.update { it.copy(status = it.status.copy(busy = true, problem = null, line = null)) }
+        _state.update { it.copy(status = it.status.copy(problem = null, line = null)) }
         viewModelScope.launch {
             // What was said just before the app was left is still sent, all of it.
             withContext(NonCancellable) {
@@ -193,7 +193,6 @@ class Model(app: Application) : AndroidViewModel(app) {
                 }
                 // After a failure too: the desk may have done some of it.
                 Watch.now(ctx)
-                _state.update { it.copy(status = it.status.copy(busy = sending.isNotEmpty())) }
                 done(went)
             }
         }

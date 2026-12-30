@@ -243,6 +243,23 @@ class TouchTest {
         compose.onNodeWithText("plays fine now").assertExists()
     }
 
+    /** Both presses land before the screen has drawn the first. */
+    @Test
+    fun sendPressedTwiceIsSentOnce() {
+        val answers = mutableListOf<(Boolean) -> Unit>()
+        val desk = object : Acts by Acts.none {
+            override fun say(text: String, card: String?, done: (Boolean) -> Unit) { answers += done }
+        }
+        show { Shell(demo, "desk", {}, swiped.uuid, Fixtures.pages[swiped.uuid], desk, {}) }
+        compose.onNodeWithText("Visit").performClick()
+        compose.onNode(prompt("What happened, and what is next")).performTextInput("tried the lantern")
+        val send = compose.onNode(hasSetTextAction() and hasText("tried the lantern"))
+            .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnImeAction].action!!
+        compose.runOnUiThread { send(); send() }
+        compose.runOnIdle { answers.single()(true) }
+        compose.onNodeWithText("tried the lantern").assertDoesNotExist()
+    }
+
     private fun prompt(hint: String) = hasSetTextAction() and hasAnySibling(hasText(hint))
 
     /** Android ends the app in the background; it comes back with no card open, and another one is. */
