@@ -59,8 +59,8 @@ fn a_phone_settles_a_decision() {
         .is_ok_and(|o| o.stdout.starts_with(b"3"));
     if !three {
         assert!(
-            cfg!(windows) || std::env::var_os("CI").is_none(),
-            "CI needs Taskwarrior 3 for this test"
+            cfg!(windows) || std::env::var_os("LAMPROOM_BUILDER").is_none(),
+            "the builder image needs Taskwarrior 3 for this test"
         );
         eprintln!("skipped: no Taskwarrior 3");
         return;

@@ -138,8 +138,8 @@ pub struct DirWatch {
 #[cfg(target_os = "linux")]
 impl DirWatch {
     /// Builds an inotify watcher over the given directories and `config.toml`.
-    /// Returns `None` if `inotify_init1` fails so callers can fall back to
-    /// polling.
+    /// Returns `None` when the list's own folders cannot be watched (no
+    /// inotify, or no watches left), so callers can fall back to polling.
     pub fn open(
         data_dir: Option<&Path>,
         notes_dir: Option<&Path>,
@@ -159,11 +159,15 @@ impl DirWatch {
             watches: std::collections::HashMap::new(),
             watch_stdout,
         };
-        if let Some(d) = data_dir {
-            w.add_dir_or_parent(d, WatchKind::Data(d.to_path_buf()));
+        if let Some(d) = data_dir
+            && !w.add_dir_or_parent(d, WatchKind::Data(d.to_path_buf()))
+        {
+            return None;
         }
-        if let Some(d) = notes_dir {
-            w.add_dir_or_parent(d, WatchKind::Notes);
+        if let Some(d) = notes_dir
+            && !w.add_dir_or_parent(d, WatchKind::Notes)
+        {
+            return None;
         }
         for d in claims_dirs {
             w.add_dir_or_parent(d, WatchKind::Claims);
@@ -172,10 +176,11 @@ impl DirWatch {
         Some(w)
     }
 
-    fn add_raw(&mut self, dir: &Path, mask: u32, kind: WatchKind) {
+    /// Says whether the folder is watched.
+    fn add_raw(&mut self, dir: &Path, mask: u32, kind: WatchKind) -> bool {
         use std::os::unix::ffi::OsStrExt;
         let Ok(cpath) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
-            return;
+            return false;
         };
         use std::os::fd::AsRawFd;
         // SAFETY: cpath is NUL-terminated and fd is a live inotify descriptor.
@@ -183,9 +188,11 @@ impl DirWatch {
         if wd >= 0 {
             self.watches.entry(wd).or_default().push(kind);
         }
+        wd >= 0
     }
 
-    fn add_dir_or_parent(&mut self, target: &Path, kind: WatchKind) {
+    /// Says whether the folder, or where it will appear, is watched.
+    fn add_dir_or_parent(&mut self, target: &Path, kind: WatchKind) -> bool {
         let dir_mask = libc::IN_MODIFY
             | libc::IN_CLOSE_WRITE
             | libc::IN_MOVED_TO
@@ -196,29 +203,29 @@ impl DirWatch {
             | libc::IN_MOVE_SELF
             | libc::IN_MASK_ADD;
         if target.is_dir() {
-            self.add_raw(target, dir_mask, kind);
-            return;
+            return self.add_raw(target, dir_mask, kind);
         }
         // Watch the nearest existing ancestor for creation of the missing child.
         let mut cur = target;
         while let Some(parent) = cur.parent() {
             if parent.is_dir() {
-                if let Some(child) = cur.file_name() {
-                    let parent_mask = libc::IN_CREATE
-                        | libc::IN_MOVED_TO
-                        | libc::IN_DELETE_SELF
-                        | libc::IN_MOVE_SELF
-                        | libc::IN_MASK_ADD;
-                    self.add_raw(
-                        parent,
-                        parent_mask,
-                        WatchKind::MissingParent(child.to_owned()),
-                    );
-                }
-                break;
+                let Some(child) = cur.file_name() else {
+                    return false;
+                };
+                let parent_mask = libc::IN_CREATE
+                    | libc::IN_MOVED_TO
+                    | libc::IN_DELETE_SELF
+                    | libc::IN_MOVE_SELF
+                    | libc::IN_MASK_ADD;
+                return self.add_raw(
+                    parent,
+                    parent_mask,
+                    WatchKind::MissingParent(child.to_owned()),
+                );
             }
             cur = parent;
         }
+        false
     }
 
     fn add_config(&mut self) {
@@ -380,6 +387,10 @@ impl DirWatch {
                                 relevant = true;
                                 resync = true;
                             } else if let Some(nm) = name
+                                // Every reader closes the journal it opened,
+                                // whatever a writer left in it. What changes
+                                // the list is a write.
+                                && ev.mask & libc::IN_CLOSE_WRITE == 0
                                 && !waybill_core::load::reader_file(&dir.join(nm))
                             {
                                 relevant = true;
@@ -448,6 +459,33 @@ mod tests {
             ns: String::new(),
             person,
         }
+    }
+
+    /// A reader opens the database's journal for writing and closes it as it
+    /// was. Taken for a change, each read brought on the next, for as long
+    /// as the last writer had left something in the journal.
+    #[test]
+    fn reading_a_journal_left_behind_is_not_a_change() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("waybill-wal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wal = dir.join("taskchampion.sqlite3-wal");
+        std::fs::write(&wal, "frames a writer left").unwrap();
+        let w = DirWatch::open(Some(&dir), None, &[], false).unwrap();
+        let open = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .append(true)
+                .open(&wal)
+                .unwrap()
+        };
+        drop(open());
+        let (wake, _) = w.wait(Duration::from_millis(300), |_| false);
+        assert!(matches!(wake, Wake::Timeout), "a read woke the reader");
+        open().write_all(b"more").unwrap();
+        let (wake, _) = w.wait(Duration::from_secs(5), |_| false);
+        assert!(matches!(wake, Wake::Changed), "a write did not");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

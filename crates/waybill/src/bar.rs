@@ -107,8 +107,11 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
         &claims_dirs,
         true,
     );
+    // The last read failed: the folder it looked in may come back as another
+    // one (a disk mounted over it), which nothing watches yet.
+    let mut failed = false;
     loop {
-        if !demo && cached.find_folders() {
+        if !demo && (cached.find_folders() || failed) {
             #[cfg(target_os = "linux")]
             {
                 watcher = crate::watch::DirWatch::open(
@@ -144,6 +147,7 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
                 serde_json::to_string(&waybill_core::lamp::bar_line(&snap, &cached.cfg.bar))?;
             (line, snap, decisions)
         };
+        failed = _snap.error.is_some();
         if line != last {
             let mut out = std::io::stdout().lock();
             // A closed pipe means waybar is gone.

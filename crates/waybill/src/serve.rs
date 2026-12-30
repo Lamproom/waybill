@@ -30,8 +30,11 @@ const LONG_POLL: Duration = Duration::from_secs(25);
 const MAX_BODY: usize = 1 << 20;
 /// The most its first line and headers may take.
 const MAX_HEAD: u64 = 16 << 10;
-/// How long a request may take to arrive, however slowly it trickles.
+/// How long a request may take to arrive, its handshake included, however
+/// slowly it trickles.
 const ARRIVE: Duration = Duration::from_secs(20);
+/// How long a connection may say nothing.
+const QUIET: Duration = Duration::from_secs(15);
 /// How many requests are served at once. A phone makes two or three.
 const MAX_OPEN: usize = 48;
 /// How many of them one address may hold, so that a machine that opens
@@ -436,18 +439,31 @@ fn same_screen(
         && cur.snap.same_order(snap)
 }
 
-/// A stream that gives up at a set time, however slowly its bytes come.
-struct Until<'a, R: Read> {
-    inner: &'a mut R,
+/// A connection that stops being read at a set time, however slowly its
+/// bytes come: the handshake's and the request's together.
+struct Until {
+    tcp: TcpStream,
     at: Instant,
 }
 
-impl<R: Read> Read for Until<'_, R> {
+impl Read for Until {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if Instant::now() > self.at {
+        let left = self.at.saturating_duration_since(Instant::now());
+        if left.is_zero() {
             return Err(std::io::ErrorKind::TimedOut.into());
         }
-        self.inner.read(buf)
+        self.tcp.set_read_timeout(Some(left.min(QUIET)))?;
+        self.tcp.read(buf)
+    }
+}
+
+impl Write for Until {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.tcp.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.tcp.flush()
     }
 }
 
@@ -473,10 +489,7 @@ struct Request {
 }
 
 fn read_request(r: &mut impl Read) -> anyhow::Result<Request> {
-    let mut r = BufReader::new(Until {
-        inner: r,
-        at: Instant::now() + ARRIVE,
-    });
+    let mut r = BufReader::new(r);
     let mut head = r.by_ref().take(MAX_HEAD);
     let mut line = String::new();
     head_line(&mut head, &mut line)?;
@@ -608,18 +621,26 @@ struct Add {
     id: Option<String>,
 }
 
-fn route(server: &Server, req: &Request) -> (u16, Body) {
+/// Whether the phone that sent this is the paired one, as of now.
+fn paired(req: &Request) -> bool {
     let bearer = req
         .auth
         .as_deref()
         .and_then(|a| a.strip_prefix("Bearer "))
         .unwrap_or("");
-    if !current_token().is_some_and(|t| same(bearer.trim(), &t)) {
+    current_token().is_some_and(|t| same(bearer.trim(), &t))
+}
+
+fn route(server: &Server, req: &Request) -> (u16, Body) {
+    let unpaired = || {
         let (s, b) = error(
             401,
             "This phone is not paired. Run waybill pair on the desk.",
         );
-        return (s, Body::Owned(b));
+        (s, Body::Owned(b))
+    };
+    if !paired(req) {
+        return unpaired();
     }
     let path = req.path.trim_end_matches('/');
     match (req.method.as_str(), path) {
@@ -638,10 +659,14 @@ fn route(server: &Server, req: &Request) -> (u16, Body) {
                 ),
             )
         }
-        ("GET", "/v1/screen") => (
-            200,
-            Body::Shared(server.screen_after(query_u64(&req.query, "after"))),
-        ),
+        ("GET", "/v1/screen") => {
+            let screen = server.screen_after(query_u64(&req.query, "after"));
+            // It may have waited a while, and been unpaired meanwhile.
+            if !paired(req) {
+                return unpaired();
+            }
+            (200, Body::Shared(screen))
+        }
         ("GET", "/v1/glance") => {
             let cur = server.current.lock().unwrap_or_else(|e| e.into_inner());
             (200, Body::Shared(cur.glance.clone()))
@@ -760,6 +785,54 @@ fn add(server: &Server, a: Add) -> (u16, String) {
 trait Stream: Read + Write {}
 impl<T: Read + Write> Stream for T {}
 
+/// The certificate being served, read again once its files change: one that
+/// is renewed every two months must not wait for a restart.
+struct Tls {
+    now: Option<Arc<rustls::ServerConfig>>,
+    seen: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+}
+
+impl Tls {
+    fn open(cfg: &Config) -> anyhow::Result<Tls> {
+        Ok(Tls {
+            seen: Tls::files(cfg),
+            now: tls_config(cfg)?,
+        })
+    }
+
+    /// The certificate's files as they are now, links followed.
+    fn files(cfg: &Config) -> Vec<(PathBuf, Option<std::time::SystemTime>)> {
+        [&cfg.serve.cert, &cfg.serve.key]
+            .into_iter()
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| {
+                let p = paths::expand(p.trim());
+                let at = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
+                (p, at)
+            })
+            .collect()
+    }
+
+    /// Keeps the one it has when the new one does not load, which includes a
+    /// certificate read before its key was replaced: the next connection
+    /// tries again.
+    fn current(&mut self, cfg: &Config) -> Option<Arc<rustls::ServerConfig>> {
+        let files = Tls::files(cfg);
+        if files != self.seen && self.now.is_some() {
+            match tls_config(cfg) {
+                Ok(Some(new)) => {
+                    eprintln!("waybill serve: took up the new certificate");
+                    (self.now, self.seen) = (Some(new), files);
+                }
+                // Serving in the clear is for a restart to begin.
+                Ok(None) => {}
+                Err(e) => eprintln!("waybill serve: kept the certificate it had: {e:#}"),
+            }
+        }
+        self.now.clone()
+    }
+}
+
 fn tls_config(cfg: &Config) -> anyhow::Result<Option<Arc<rustls::ServerConfig>>> {
     let (cert, key) = (cfg.serve.cert.trim(), cfg.serve.key.trim());
     if cert.is_empty() && key.is_empty() {
@@ -789,8 +862,11 @@ fn handle(server: &Server, tcp: TcpStream, tls: Option<Arc<rustls::ServerConfig>
         .peer_addr()
         .map(|a| a.ip().to_string())
         .unwrap_or_default();
-    let _ = tcp.set_read_timeout(Some(Duration::from_secs(15)));
-    let _ = tcp.set_write_timeout(Some(Duration::from_secs(15)));
+    let _ = tcp.set_write_timeout(Some(QUIET));
+    let tcp = Until {
+        tcp,
+        at: Instant::now() + ARRIVE,
+    };
     let mut stream: Box<dyn Stream> = match tls {
         Some(cfg) => match rustls::ServerConnection::new(cfg) {
             Ok(conn) => Box::new(rustls::StreamOwned::new(conn, tcp)),
@@ -828,6 +904,40 @@ fn ignore_sigpipe() {
     }
 }
 
+/// What tells the server the list changed, and the folders it was opened on.
+#[cfg(target_os = "linux")]
+struct Watch {
+    dirs: Option<crate::watch::DirWatch>,
+    data: Option<PathBuf>,
+    notes: Option<PathBuf>,
+}
+
+#[cfg(target_os = "linux")]
+impl Watch {
+    fn open(server: &Server) -> Watch {
+        let (_, data, notes) = server.config();
+        let claims = match server.demo {
+            true => vec![],
+            false => waybill_core::claim::dirs().to_vec(),
+        };
+        Watch {
+            dirs: crate::watch::DirWatch::open(data.as_deref(), notes.as_deref(), &claims, false),
+            data,
+            notes,
+        }
+    }
+
+    /// Opens it again when it is `stale` or the list is in another folder
+    /// now: a config can name a new one, and Taskwarrior may only now be
+    /// able to say where it is.
+    fn follow(&mut self, server: &Server, stale: bool) {
+        let (_, data, notes) = server.config();
+        if stale || data != self.data || notes != self.notes {
+            *self = Watch::open(server);
+        }
+    }
+}
+
 pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
     #[cfg(unix)]
     ignore_sigpipe();
@@ -841,7 +951,7 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
             paths::tilde(&paths::config_file())
         );
     }
-    let tls = tls_config(&cfg)?;
+    let mut tls = Tls::open(&cfg)?;
     let listen = listen.unwrap_or(&cfg.serve.listen).to_string();
     let data_dir = if demo {
         None
@@ -880,12 +990,15 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
     });
     // Made on the first run, and readable by nobody else.
     token(false)?;
+    // Watched before it is read, so a write during the first read is heard.
+    #[cfg(target_os = "linux")]
+    let mut watch = Watch::open(&server);
     server.refresh()?;
     let socket =
         TcpListener::bind(&listen).with_context(|| format!("could not listen on {listen}"))?;
     eprintln!(
         "waybill serve: {} on {listen}{}; pair a phone with waybill pair",
-        if tls.is_some() { "HTTPS" } else { "HTTP" },
+        if tls.now.is_some() { "HTTPS" } else { "HTTP" },
         if demo { ", the demo list" } else { "" },
     );
 
@@ -896,18 +1009,7 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
     std::thread::spawn(move || {
         #[cfg(target_os = "linux")]
         {
-            let claims_dirs = match watcher.demo {
-                true => vec![],
-                false => waybill_core::claim::dirs().to_vec(),
-            };
-            let (_, mut data, mut notes) = watcher.config();
-            let mut dw = crate::watch::DirWatch::open(
-                data.as_deref(),
-                notes.as_deref(),
-                &claims_dirs,
-                false,
-            );
-            if dw.is_some() {
+            if watch.dirs.is_some() {
                 loop {
                     let mut claim_watch = if watcher.demo {
                         None
@@ -915,6 +1017,7 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
                         Some(crate::watch::ClaimWatch::snapshot(clock::now()))
                     };
                     let start_hour = clock::now().div_euclid(clock::HOUR);
+                    let mut stale = false;
                     loop {
                         let now = clock::now();
                         let (snap, _) = watcher.snap();
@@ -923,25 +1026,16 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
                         if let Some(ct) = claim_watch.as_ref().and_then(|cw| cw.timeout(now)) {
                             timeout = timeout.min(ct);
                         }
-                        let Some(w) = dw.as_ref() else { break };
+                        let Some(w) = watch.dirs.as_ref() else {
+                            break;
+                        };
                         let (wake, resync) = w.wait(timeout, |name| {
                             name.to_str().is_some_and(|n| n.ends_with(".md"))
                         });
                         match wake {
                             crate::watch::Wake::Closed => return,
                             crate::watch::Wake::Changed => {
-                                let before = (data, notes);
-                                (_, data, notes) = watcher.config();
-                                // The first config that loads may name a
-                                // folder nothing watches yet.
-                                if resync || before != (data.clone(), notes.clone()) {
-                                    dw = crate::watch::DirWatch::open(
-                                        data.as_deref(),
-                                        notes.as_deref(),
-                                        &claims_dirs,
-                                        false,
-                                    );
-                                }
+                                stale = resync;
                                 break;
                             }
                             crate::watch::Wake::Timeout => {
@@ -961,10 +1055,14 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
                             }
                         }
                     }
+                    // A list that could not be read may come back in another
+                    // folder, or as a disk mounted over this one.
+                    stale |= watcher.snap().0.error.is_some();
+                    watch.follow(&watcher, stale);
                     if let Err(e) = watcher.refresh() {
                         eprintln!("waybill serve: could not reread the list: {e:#}");
                     }
-                    if dw.is_none() {
+                    if watch.dirs.is_none() {
                         break;
                     }
                 }
@@ -1006,7 +1104,11 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
         let Some(seat) = Seat::take(&open, peer) else {
             continue;
         };
-        let (server, tls) = (server.clone(), tls.clone());
+        let tls = {
+            let cached = server.config.lock().unwrap_or_else(|e| e.into_inner());
+            tls.current(&cached.cfg)
+        };
+        let server = server.clone();
         std::thread::spawn(move || {
             let _seat = seat;
             handle(&server, tcp, tls)

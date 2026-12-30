@@ -141,8 +141,11 @@ stopped and counts as failed; a write is never cut short.
 
 Reading the database touches its files: the shared-memory index (`-shm`)
 every time, and an empty journal. Those never count as a change
-(`load::reader_file`, for the board, the bar and `serve` alike), or two
-readers would wake each other forever on an idle list. The drawer reads every
+(`load::reader_file`, for the board, the bar and `serve` alike), and neither
+does closing any of the database's files, or two readers would wake each
+other forever on an idle list. The files are watched before the first read,
+so a write during it is not missed. When `data.location` or the notes folder
+changes, or a read has failed, the folders are looked up and watched anew. The drawer reads every
 minute only while it is open (bar-anchor's `Drawer::every`); closed, it notes
 that the list changed and reads when it next opens.
 
@@ -920,9 +923,10 @@ older phone.
 A small HTTP/1.1 server in the `waybill` binary, one thread per request.
 Every request carries `Authorization: Bearer <token>`; the token is made on
 first use and kept in `phone.token` beside the config (mode 0600), and read
-from there for each request, so a new one counts at once. A request's head is
-at most 16 KiB, it has 20 seconds to arrive, and 48 are served at a time, 12
-of them from one address. Answers are gzipped when the client takes it.
+from there for each request, so a new one counts at once, a request already
+waiting for news included. A request's head is
+at most 16 KiB, it has 20 seconds to arrive, the TLS handshake included, and
+48 are served at a time, 12 of them from one address. Answers are gzipped when the client takes it.
 
 | Route | Answers |
 |---|---|
@@ -942,7 +946,8 @@ nothing; the phone moves the desk's time on by itself between readings. The
 version starts from the clock, so a number from before a restart is never
 this run's.
 
-With `serve.cert` and `serve.key` it speaks HTTPS (rustls). Without them
+With `serve.cert` and `serve.key` it speaks HTTPS (rustls), and takes up a
+renewed certificate when the files change. Without them
 it is plain HTTP, which anyone on the network can read; `waybill pair` says
 so. `--demo` serves the made-up list read-only, for screenshots.
 
