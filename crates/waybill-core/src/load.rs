@@ -9,6 +9,7 @@ use anyhow::{Context, bail};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 fn command_uses_default_taskrc(program: &str, args: &[&str]) -> bool {
@@ -164,7 +165,13 @@ pub(crate) fn ask(cfg: &Config, args: &[&str]) -> anyhow::Result<String> {
     c.args(args);
     match read(c) {
         Err(e) if no_list(&e).is_some() => {
-            let own = std::env::temp_dir().join(format!("waybill-no-list-{}", std::process::id()));
+            // Its own for each asking: two may be under way at once.
+            static ASKED: AtomicU32 = AtomicU32::new(0);
+            let own = std::env::temp_dir().join(format!(
+                "waybill-no-list-{}-{}",
+                std::process::id(),
+                ASKED.fetch_add(1, Ordering::Relaxed)
+            ));
             let mut c = command(cfg)?;
             c.arg(format!("rc.data.location={}", own.display()));
             c.args(args);
