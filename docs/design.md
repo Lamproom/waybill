@@ -91,12 +91,19 @@ opened, and `waybill serve` when there is a phone. A change goes straight to
 One command reads everything:
 
 ```
-task rc.verbose=nothing rc.gc=off rc.confirmation=off rc.json.array=on export
+task rc.verbose=nothing rc.gc=off rc.confirmation=off rc.json.array=on \
+     rc.exit.on.missing.db=on export
 ```
 
 `rc.gc=off` matters: without it a report can renumber task ids as a side
 effect, and looking at the list would change it. Waybill addresses tasks by
 uuid and never by id.
+
+`rc.exit.on.missing.db=on` matters as much: Taskwarrior otherwise makes an
+empty database wherever it finds none, so a disk that is not mounted or a
+folder that moved would read as an empty list with a calm lamp, and the next
+task would go in it. A read says there is no list instead (`load::NoList`).
+The first task added makes one.
 
 `task.command` may carry arguments (`task rc:~/work.taskrc`). On a fresh
 machine with no `TASKRC`, no `rc:` override in `task.command`, and neither
@@ -104,7 +111,7 @@ machine with no `TASKRC`, no `rc:` override in `task.command`, and neither
 minimal default taskrc (at `~/.config/task/taskrc`, or `~/.taskrc` on Windows)
 pointing `data.location` at `$TASKDATA` or `$XDG_DATA_HOME/task` and defining
 `ref`, `resolution`, and `dupof`, because Taskwarrior 3.6 refuses to create
-one when run with `rc.confirmation=off`. The notes folder is `notes/` under
+one when run with `rc.confirmation=off`. It makes the empty list with it. The notes folder is `notes/` under
 `task _get rc.data.location` unless `notes.dir` names another. Only the names
 of the note files are read up front; a note's text is read when its card is
 opened.
@@ -947,8 +954,10 @@ the config, `task _version` (3 or newer), `data.location`, an export, the
 and the `waybill bar` process under it), the compositor, `waybill-board` beside `waybill`, GTK 4 and
 gtk4-layer-shell, the launcher entry (and that a launcher, running with
 the systemd user manager's `PATH`, can find what its `Exec` names), and the phone (paired or not, and
-whether the HTTPS certificate loads). It only reads, and exits 1 when a
-check fails.
+whether the HTTPS certificate loads). Where there is no list yet it says so,
+and it counts recurring tasks, whose next ones Taskwarrior adds only when a
+report runs without `rc.gc=off`. It only reads, makes nothing, and exits 1
+when a check fails.
 
 `waybill-board` takes `--demo`, `--card <uuid>`, `--fullscreen`, `--windowed`
 and `--drawer`, and for

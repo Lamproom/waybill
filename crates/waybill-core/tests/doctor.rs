@@ -38,8 +38,8 @@ fn taskwarrior_checks() {
         .and_then(|v| v.trim().split('.').next()?.parse::<u32>().ok());
     if major.is_none_or(|m| m < 3) {
         assert!(
-            cfg!(windows) || std::env::var_os("CI").is_none(),
-            "CI needs Taskwarrior 3 for this test"
+            cfg!(windows) || std::env::var_os("LAMPROOM_BUILDER").is_none(),
+            "the builder image needs Taskwarrior 3 for this test"
         );
         eprintln!("skipped: no Taskwarrior 3 binary");
         return;
@@ -52,6 +52,19 @@ fn taskwarrior_checks() {
         &root.join("good"),
         "uda.ref.type=string\nuda.ref.label=Ref\nuda.resolution.type=string\nuda.dupof.type=string\n",
     );
+    // Nothing there yet, or no longer: that is said, and looking makes no
+    // list in its place.
+    let data = root.join("good/data");
+    let checks = doctor::taskwarrior(&good);
+    assert!(!doctor::failed(&checks), "{checks:#?}");
+    assert_eq!(status(&checks, "task list"), Status::Info);
+    assert_eq!(status(&checks, "ref field"), Status::Ok);
+    assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0);
+    let new = waybill_core::act::NewTask {
+        title: "Fix the cart".into(),
+        ..Default::default()
+    };
+    waybill_core::act::add(&good, &new).unwrap();
     let checks = doctor::taskwarrior(&good);
     assert!(!doctor::failed(&checks), "{checks:#?}");
     for what in [
@@ -75,7 +88,6 @@ fn taskwarrior_checks() {
         Status::Fail,
         "a drop would overwrite the title"
     );
-    assert_eq!(status(&checks, "task list"), Status::Ok);
 
     let _ = std::fs::remove_dir_all(&root);
 }

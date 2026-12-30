@@ -75,7 +75,10 @@ pub fn config() -> (Config, Check) {
     let check = match err {
         Some(e) => Check::fail(
             "config",
-            format!("{}: {e}; the defaults are used", tilde(&file)),
+            format!(
+                "{}: {e}; the list is not read or written until it loads",
+                tilde(&file)
+            ),
         ),
         None if file.exists() => Check::ok("config", tilde(&file)),
         None => Check::info("config", "no config file, using defaults"),
@@ -97,11 +100,29 @@ pub fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
     ))
 }
 
-/// `task _get <name>`, through `task.command`. Empty when unset.
+/// `task <args>`, through `task.command`. Taskwarrior makes a database
+/// wherever it finds none, whatever it is asked, so where there is no list
+/// it is asked again with an empty folder of its own to put one in.
+fn ask(cfg: &Config, args: &[&str]) -> anyhow::Result<String> {
+    let mut c = crate::load::command_on_a_list(cfg)?;
+    c.args(args);
+    match crate::load::read(c) {
+        Err(e) if crate::load::no_list(&e).is_some() => {
+            let own = std::env::temp_dir().join(format!("waybill-no-list-{}", std::process::id()));
+            let mut c = crate::load::command(cfg)?;
+            c.arg(format!("rc.data.location={}", own.display()));
+            c.args(args);
+            let said = crate::load::read(c);
+            let _ = std::fs::remove_dir_all(&own);
+            said
+        }
+        said => said,
+    }
+}
+
+/// `task _get <name>`. Empty when unset.
 fn get(cfg: &Config, name: &str) -> anyhow::Result<String> {
-    let mut c = crate::load::command(cfg)?;
-    c.args(["_get", name]);
-    Ok(crate::load::read(c)?.trim().to_string())
+    Ok(ask(cfg, &["_get", name])?.trim().to_string())
 }
 
 /// Taskwarrior and its database: the binary and its version, the data
@@ -109,10 +130,7 @@ fn get(cfg: &Config, name: &str) -> anyhow::Result<String> {
 /// here reads; nothing changes the list.
 pub fn taskwarrior(cfg: &Config) -> Vec<Check> {
     let mut out = vec![];
-    let version = crate::load::command(cfg).and_then(|mut c| {
-        c.arg("_version");
-        crate::load::read(c)
-    });
+    let version = ask(cfg, &["_version"]);
     let program = cfg.task.command.split_whitespace().next().unwrap_or("");
     match version.map(|v| (parse_version(&v), v)) {
         Ok((Some(v @ (3.., _, _)), _)) => out.push(Check::ok(
@@ -139,23 +157,20 @@ pub fn taskwarrior(cfg: &Config) -> Vec<Check> {
         }
     }
 
-    match get(cfg, "rc.data.location") {
-        Ok(d) if d.is_empty() => out.push(Check::fail(
+    let place = crate::load::data_dir(cfg);
+    out.push(match &place {
+        None => Check::fail(
             "data location",
-            "data.location is not set in the taskrc",
-        )),
-        Ok(d) => {
-            let dir = crate::paths::expand(&d);
-            match std::fs::read_dir(&dir) {
-                Ok(_) => out.push(Check::ok("data location", tilde(&dir))),
-                Err(e) => out.push(Check::fail(
-                    "data location",
-                    format!("{}: {e}", tilde(&dir)),
-                )),
+            "Taskwarrior does not say where the list is; set data.location in the taskrc",
+        ),
+        Some(dir) => match std::fs::read_dir(dir) {
+            Ok(_) => Check::ok("data location", tilde(dir)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Check::info("data location", format!("{} is not there", tilde(dir)))
             }
-        }
-        Err(e) => out.push(Check::fail("data location", format!("{e:#}"))),
-    }
+            Err(e) => Check::fail("data location", format!("{}: {e}", tilde(dir))),
+        },
+    });
 
     match crate::load::export(cfg) {
         Ok(tasks) => {
@@ -164,6 +179,23 @@ pub fn taskwarrior(cfg: &Config) -> Vec<Check> {
                 "task list",
                 format!("{} tasks, {open} open", tasks.len()),
             ));
+            let recurring = tasks
+                .iter()
+                .filter(|t| t.status == crate::task::Status::Recurring)
+                .count();
+            if recurring > 0 {
+                out.push(Check::info(
+                    "recurring tasks",
+                    format!(
+                        "{recurring}; Taskwarrior adds their next ones when a plain `task` report \
+                         runs, never when Waybill reads"
+                    ),
+                ));
+            }
+        }
+        // None yet, or its folder is gone: only the user knows which.
+        Err(e) if e.is::<crate::load::NoList>() => {
+            out.push(Check::info("task list", format!("{e:#}")));
         }
         Err(e) => out.push(Check::fail("task list", format!("{e:#}"))),
     }

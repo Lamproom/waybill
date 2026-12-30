@@ -81,7 +81,13 @@ fn ensure_default_taskrc(program: &str, args: &[&str]) {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::paths::xdg_data().join("task"));
-    let _ = write_default_taskrc(&taskrc, &data_dir);
+    // As new as its taskrc, the list is empty and not missing: Taskwarrior
+    // makes one on the first command that may.
+    if write_default_taskrc(&taskrc, &data_dir).is_ok_and(|new| new) {
+        let _ = Command::new(crate::paths::expand(program))
+            .arg("_version")
+            .output();
+    }
 }
 
 pub(crate) fn command(cfg: &Config) -> anyhow::Result<Command> {
@@ -103,9 +109,53 @@ pub(crate) fn command(cfg: &Config) -> anyhow::Result<Command> {
     Ok(c)
 }
 
+/// A command that reads the list and must not make one: Taskwarrior would
+/// otherwise put an empty database where the folder has gone (a disk not
+/// mounted, a folder moved), and every screen would say all is calm.
+pub(crate) fn command_on_a_list(cfg: &Config) -> anyhow::Result<Command> {
+    let mut c = command(cfg)?;
+    c.arg("rc.exit.on.missing.db=on");
+    Ok(c)
+}
+
+/// There is no database where the taskrc says the list is.
+#[derive(Debug)]
+pub struct NoList(pub PathBuf);
+
+impl std::fmt::Display for NoList {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "there is no task list in {} yet; the first task you add makes one. If there was \
+             one, the folder has moved or its disk is not mounted",
+            crate::paths::tilde(&self.0)
+        )
+    }
+}
+
+impl std::error::Error for NoList {}
+
+/// The folder a read looked for a list in, when there is none there.
+pub(crate) fn no_list(why: &anyhow::Error) -> Option<PathBuf> {
+    let db = no_list_in(&format!("{why:#}"))?;
+    (!db.exists()).then(|| db.parent().map(Path::to_path_buf))?
+}
+
+/// The database Taskwarrior says it could not open.
+fn no_list_in(said: &str) -> Option<PathBuf> {
+    const DB: &str = "taskchampion.sqlite3";
+    let (_, rest) = said.split_once("unable to open database file: ")?;
+    let (dir, _) = rest.split_once(DB)?;
+    Some(Path::new(dir).join(DB))
+}
+
 /// How long a command that only reads may take. A hook or a lock that never
 /// lets go would otherwise leave every screen on its last state for good.
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// How long what a finished command says on stderr is waited for. A hook that
+/// leaves a job behind keeps that pipe open for as long as the job runs.
+const LAST_WORDS: Duration = Duration::from_millis(250);
 
 /// Runs a command that only reads the list, and gives up on it after a
 /// while. One that writes is left to finish: stopping it halfway could leave
@@ -115,76 +165,112 @@ pub(crate) fn read(c: Command) -> anyhow::Result<String> {
 }
 
 fn read_within(mut c: Command, patience: Duration) -> anyhow::Result<String> {
-    use std::io::Read;
+    let child = piped(&mut c, std::process::Stdio::null())?;
+    match outcome(child, Some(patience))? {
+        Some(out) => checked(&c, out),
+        None => bail!(
+            "{:?} did not answer in {} seconds",
+            c.get_program(),
+            patience.as_secs()
+        ),
+    }
+}
+
+fn piped(c: &mut Command, stdin: std::process::Stdio) -> anyhow::Result<std::process::Child> {
     use std::process::Stdio;
-    let mut child = c
-        .stdin(Stdio::null())
+    c.stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| format!("could not run {:?}", c.get_program()))?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    let drain = |pipe: Option<Box<dyn Read + Send>>, first: bool| {
-        let tx = tx.clone();
+        .with_context(|| format!("could not run {:?}", c.get_program()))
+}
+
+/// Everything a command printed and how it ended, or `None` when it took
+/// longer than `patience` and was stopped.
+fn outcome(
+    mut child: std::process::Child,
+    patience: Option<Duration>,
+) -> std::io::Result<Option<std::process::Output>> {
+    use std::io::Read;
+    use std::sync::{Arc, Mutex, mpsc};
+    type Heard = (Arc<Mutex<Vec<u8>>>, mpsc::Receiver<()>);
+    fn listen(pipe: Option<impl Read + Send + 'static>) -> Heard {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let (tx, rx) = mpsc::channel();
+        let into = bytes.clone();
         std::thread::spawn(move || {
-            let mut bytes = Vec::new();
+            let mut buf = vec![0; 64 * 1024];
             if let Some(mut p) = pipe {
-                let _ = p.read_to_end(&mut bytes);
+                loop {
+                    match p.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            let mut all = into.lock().unwrap_or_else(|e| e.into_inner());
+                            all.extend_from_slice(&buf[..n]);
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(_) => break,
+                    }
+                }
             }
-            let _ = tx.send((first, bytes));
+            let _ = tx.send(());
         });
-    };
-    drain(child.stdout.take().map(|p| Box::new(p) as _), true);
-    drain(child.stderr.take().map(|p| Box::new(p) as _), false);
-    let until = Instant::now() + patience;
-    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    for _ in 0..2 {
-        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok((true, bytes)) => stdout = bytes,
-            Ok((false, bytes)) => stderr = bytes,
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                bail!(
-                    "{:?} did not answer in {} seconds",
-                    c.get_program(),
-                    patience.as_secs()
-                );
-            }
-        }
+        (bytes, rx)
     }
-    let status = child.wait()?;
-    checked(
-        &c,
-        std::process::Output {
-            status,
-            stdout,
-            stderr,
-        },
-    )
+    let taken = |bytes: Arc<Mutex<Vec<u8>>>| {
+        std::mem::take(&mut *bytes.lock().unwrap_or_else(|e| e.into_inner()))
+    };
+    let until = patience.map(|p| Instant::now() + p);
+    let (stdout, out_done) = listen(child.stdout.take());
+    let (stderr, err_done) = listen(child.stderr.take());
+    let answered = match until {
+        Some(at) => out_done
+            .recv_timeout(at.saturating_duration_since(Instant::now()))
+            .is_ok(),
+        None => out_done.recv().is_ok(),
+    };
+    let mut status = None;
+    if answered {
+        status = match until {
+            None => Some(child.wait()?),
+            Some(at) => loop {
+                if let Some(s) = child.try_wait()? {
+                    break Some(s);
+                }
+                if Instant::now() >= at {
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            },
+        };
+    }
+    let Some(status) = status else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(None);
+    };
+    let _ = err_done.recv_timeout(LAST_WORDS);
+    Ok(Some(std::process::Output {
+        status,
+        stdout: taken(stdout),
+        stderr: taken(stderr),
+    }))
 }
 
 pub(crate) fn run(mut c: Command) -> anyhow::Result<String> {
-    let out = c
-        .output()
-        .with_context(|| format!("could not run {:?}", c.get_program()))?;
+    let child = piped(&mut c, std::process::Stdio::null())?;
+    let out = outcome(child, None)?.context("it was stopped")?;
     checked(&c, out)
 }
 
 /// The same, with `input` on the command's stdin.
 pub(crate) fn run_with(mut c: Command, input: &str) -> anyhow::Result<String> {
     use std::io::Write;
-    use std::process::Stdio;
-    let mut child = c
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("could not run {:?}", c.get_program()))?;
+    let mut child = piped(&mut c, std::process::Stdio::piped())?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(input.as_bytes())?;
     }
-    let out = child.wait_with_output()?;
+    let out = outcome(child, None)?.context("it was stopped")?;
     checked(&c, out)
 }
 
@@ -259,16 +345,23 @@ pub const FILTER_BOARD: &[&str] = &[
 pub const FILTER_OPEN: &[&str] = &["(", "status:pending", "or", "status:waiting", ")"];
 
 pub(crate) fn export_command(cfg: &Config, filter: &[&str]) -> anyhow::Result<Command> {
-    let mut c = command(cfg)?;
+    let mut c = command_on_a_list(cfg)?;
     c.args(filter);
     c.arg("export");
     Ok(c)
 }
 
-/// Tasks matching a Taskwarrior filter expression.
+/// Tasks matching a Taskwarrior filter expression. A config that did not
+/// load reads nothing: its defaults may name another list.
 pub fn export_filtered(cfg: &Config, filter: &[&str]) -> anyhow::Result<Vec<Task>> {
-    let c = export_command(cfg, filter)?;
-    crate::task::parse(&read(c)?).context("task export did not print the JSON Waybill reads")
+    if let Some(why) = unloaded(cfg) {
+        bail!(why);
+    }
+    let said = read(export_command(cfg, filter)?).map_err(|e| match no_list(&e) {
+        Some(dir) => NoList(dir).into(),
+        None => e,
+    })?;
+    crate::task::parse(&said).context("task export did not print the JSON Waybill reads")
 }
 
 /// Every task Taskwarrior knows.
@@ -307,18 +400,24 @@ pub(crate) fn export_raw(cfg: &Config, uuid: &str) -> anyhow::Result<serde_json:
         .with_context(|| format!("no task {uuid}"))
 }
 
-/// Taskwarrior's `data.location`.
+/// Taskwarrior's `data.location`, whether or not a list is there yet.
 pub fn data_dir(cfg: &Config) -> Option<PathBuf> {
-    let mut c = command(cfg).ok()?;
+    let mut c = command_on_a_list(cfg).ok()?;
     c.args(["_get", "rc.data.location"]);
-    let out = read(c).ok()?;
-    let dir = out.trim();
-    (!dir.is_empty()).then(|| crate::paths::expand(dir))
+    match read(c) {
+        Ok(out) => {
+            let dir = out.trim();
+            (!dir.is_empty()).then(|| crate::paths::expand(dir))
+        }
+        Err(e) => no_list(&e),
+    }
 }
 
 /// A file that reading the list touches: SQLite's shared-memory index, or a
 /// journal with nothing in it. Taking one for a change would have each
-/// reader wake the others for as long as two are running.
+/// reader wake the others for as long as two are running. (A reader also
+/// opens a journal with something in it for writing, and closes it as it
+/// was: watch for what is written, not for a file being closed.)
 pub fn reader_file(path: &Path) -> bool {
     let name = path.to_string_lossy();
     name.ends_with("-shm")
@@ -370,13 +469,14 @@ pub fn rules(cfg: &Config) -> Rules {
 /// other tags and maybe another list, so what they would draw could say that
 /// nothing waits on the user when something does.
 fn unconfigured(cfg: &Config, now: i64, zone: Zone) -> Option<Snapshot> {
+    unloaded(cfg).map(|why| Snapshot::failed(now, zone, why))
+}
+
+/// Why the config did not load, when it did not.
+fn unloaded(cfg: &Config) -> Option<String> {
     let why = cfg.broken.as_deref()?;
     let file = crate::paths::tilde(&crate::paths::config_file());
-    Some(Snapshot::failed(
-        now,
-        zone,
-        format!("{file} did not load: {}", why.trim()),
-    ))
+    Some(format!("{file} did not load: {}", why.trim()))
 }
 
 /// The whole read: filtered 43-day export, notes, model. A failure comes back
@@ -460,7 +560,27 @@ mod tests {
         assert!(e.to_string().contains("did not answer"), "{e}");
         assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(read(sh("echo hi")).unwrap(), "hi\n");
-        assert!(read(sh("echo no >&2; exit 3")).is_err());
+        let e = read(sh("echo no >&2; exit 3")).unwrap_err();
+        assert!(e.to_string().ends_with("failed: no"), "{e}");
+    }
+
+    /// A hook may start a sync and leave it running with the command's
+    /// stderr, which then stays open for as long as the sync takes.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_a_hook_leaves_behind_is_not_waited_for() {
+        let left = |then: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", &format!("sleep 20 >/dev/null & {then}")]);
+            c
+        };
+        let started = Instant::now();
+        assert_eq!(read(left("echo hi")).unwrap(), "hi\n");
+        assert_eq!(run(left("echo hi")).unwrap(), "hi\n");
+        assert_eq!(run_with(left("cat"), "in").unwrap(), "in");
+        let e = run(left("echo no >&2; exit 3")).unwrap_err();
+        assert!(e.to_string().ends_with("failed: no"), "{e}");
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]
@@ -481,7 +601,7 @@ mod tests {
         assert!(bar.contains(&"rc.confirmation=off".to_string()));
         assert!(bar.contains(&"rc.json.array=on".to_string()));
         assert_eq!(
-            &bar[5..],
+            &bar[6..],
             &[
                 "(",
                 "status:pending",
@@ -495,7 +615,7 @@ mod tests {
         );
         let board = args_of(FILTER_BOARD);
         assert_eq!(
-            &board[5..],
+            &board[6..],
             &[
                 "(",
                 "status:pending",
@@ -515,7 +635,7 @@ mod tests {
         let lint = args_of(FILTER_LINT);
         assert!(lint.contains(&"end.after:today-15d".to_string()));
         let full = args_of(&[]);
-        assert_eq!(full.len(), 6);
+        assert_eq!(full.len(), 7);
         assert_eq!(full.last().map(String::as_str), Some("export"));
     }
 
