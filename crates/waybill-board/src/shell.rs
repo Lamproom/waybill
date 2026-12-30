@@ -94,7 +94,9 @@ const SPARK_DAYS: usize = 14;
 
 /// How long what Enter would do has to stand before Enter does it, so that
 /// a second press lands on nothing the user has not seen.
-const PICK_REST: Duration = Duration::from_millis(500);
+pub const PICK_REST: Duration = Duration::from_millis(500);
+/// Said when a key would do something else than it did a moment ago.
+pub const CHANGED: &str = "That just changed. Press it again if you still mean it.";
 
 pub struct Shell {
     pub window: gtk::ApplicationWindow,
@@ -346,6 +348,7 @@ impl Shell {
         shell.connect_line();
         shell.connect_keys();
         shell.set_tab(Tab::Now);
+        shell.page.grab_focus();
         if !crate::charts::STILL.load(std::sync::atomic::Ordering::Relaxed) && shell.world.live {
             let weak = Rc::downgrade(&shell);
             glib::timeout_add_local(Duration::from_secs(60), move || {
@@ -467,6 +470,13 @@ impl Shell {
             // took the pick before this one.
             if !press.fresh || self.on_a_check() || self.unsettled() {
                 return glib::Propagation::Proceed;
+            }
+            // The button it was on went with a redraw: this press was meant
+            // for that one.
+            if ui::focus_of(&self.page).is_none() {
+                self.since.set(Instant::now());
+                self.rest();
+                return stop;
             }
             Some(say::PICK_KEY)
         } else {
@@ -644,7 +654,7 @@ impl Shell {
                         if let Some(s) = weak.upgrade() {
                             let uuid = uuid.clone();
                             s.leave_line();
-                            s.open(&uuid);
+                            s.go_to(&uuid);
                         }
                     }),
                 );
@@ -677,7 +687,7 @@ impl Shell {
                     self.refresh_card();
                 }
             }
-            Msg::Open(uuid) => self.open(&uuid),
+            Msg::Open(uuid) => self.go_to(&uuid),
             Msg::Refresh => self.refresh_card(),
             Msg::Reopen => {
                 let opened = self.opened.borrow().clone();
@@ -909,6 +919,18 @@ impl Shell {
         }
     }
 
+    /// Opens a card the user asked for: its keys are the pane's, also when
+    /// it was open already.
+    fn go_to(self: &Rc<Self>, uuid: &str) {
+        self.open(uuid);
+        let pane = &self.detail.root;
+        if self.opened.borrow().is_some()
+            && ui::focus_of(pane).is_none_or(|f| f != *pane && !f.is_ancestor(pane))
+        {
+            pane.grab_focus();
+        }
+    }
+
     fn open(self: &Rc<Self>, uuid: &str) {
         let s = self.snap.borrow().clone();
         let Some(card) = s.card(uuid) else {
@@ -925,6 +947,7 @@ impl Shell {
             place.restore();
         } else {
             self.detail.show(&s, card);
+            self.detail.to_top();
             *self.opened.borrow_mut() = Some(uuid.to_string());
             // The card's keys, Enter among them, are the pane's: the card
             // that was clicked keeps no hold on the keyboard.
@@ -943,6 +966,7 @@ impl Shell {
         }
         let s = self.snap.borrow().clone();
         self.detail.show_new(&s, title, self.world.title_limit());
+        self.detail.to_top();
         // An empty uuid: the pane is open, on no card.
         *self.opened.borrow_mut() = Some(String::new());
         ui::mark_selected(&self.stack, None);
@@ -968,7 +992,7 @@ impl Shell {
     pub fn open_card(self: &Rc<Self>, id: &str) {
         let s = self.snap.borrow().clone();
         if let Some(c) = s.cards.iter().find(|c| c.uuid.starts_with(id)) {
-            self.open(&c.uuid);
+            self.go_to(&c.uuid);
         }
     }
 

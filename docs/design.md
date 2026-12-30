@@ -158,8 +158,9 @@ note or a card it names has changed, so text selected in it stays selected.
 A redraw keeps each list's scroll, sideways too, and puts the keyboard back on
 the row or button it was on before another key can arrive (`ui::Place`). A
 button is that one only while it would still do the same. When it is gone the
-keyboard is on nothing: the key meant for it must not reach the next one. What
-pulses does so only while it is on screen, on one timer
+keyboard is on nothing, and an Enter then only puts it back on the page: the
+key meant for that button must not do what Enter does elsewhere. A click on a
+button leaves the keyboard where it was. What pulses does so only while it is on screen, on one timer
 about eight times a second (`ui::pulse`), so a started task does not hold the
 window at the display's frame rate.
 
@@ -777,7 +778,7 @@ it; the keys work while the pane is open and nothing is being typed.
 | `t` | Add the hands tag, or drop it. Handing over an open decision hands over the choice: the decision tag goes too, with a visit that says so |
 | `e` | Edit the note in place |
 | `y` | Copy the short uuid |
-| Enter | On a decision with a pick: take the pick. On a button: press it, at once, so that a redraw cannot swallow it. It waits half a second after the card opens, changes or sends something, so a second press never rules |
+| Enter | On a decision with a pick: take the pick. On a button: press it, at once, so that a redraw cannot swallow it. It waits half a second after the card opens, changes or sends something, or Next turns the Hero, so a second press never rules |
 | `k` | On a card with heads-ups: keep its agent's picks |
 | `a` `b` `c`, `o` | On a decision: rule with that option, or in your own words |
 
@@ -819,9 +820,13 @@ line a button asks for, or the note) is kept with it until the action it was
 sent with has gone through, or until Esc or Cancel: open another card, log a
 visit, and it is there again when the card is. So is a new task that another
 card was opened over, when `n` is pressed again. An answer that comes back
-clears away only what it answers, and never while the user is typing in it. It
-moves the keyboard only when that rests on the pane, to a line that did not go
-through. A note saved over one that changed
+clears away only what it answers, and never while the user is typing in it or
+has changed it since: the next task can be typed while the last one is being
+added. It moves the keyboard only when that rests on the pane, to a line that
+did not go through. When the open card changes under the user, a key that did
+something else until then (`s` was Start and is Stop, `a` is another option)
+does nothing for half a second and says so. The drawer's digits wait the same
+way. A note saved over one that changed
 meanwhile keeps what was added to its end and refuses anything else. The
 demo list and a saved snapshot are read-only.
 

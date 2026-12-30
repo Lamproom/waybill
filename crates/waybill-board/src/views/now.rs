@@ -8,6 +8,7 @@ use crate::charts::{self, Canvas, FreightCars, MiniRail};
 use crate::shell::Msg;
 use crate::theme::{self, Rgba};
 use crate::ui::{self, chip, hbox, label, vbox};
+use gtk::glib;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -32,7 +33,9 @@ pub struct NowView {
     snap: RefCell<Rc<Snapshot>>,
     plan: RefCell<NowPlan>,
     skip: Cell<usize>,
-    /// When Next last put another card in the Hero.
+    /// The Hero's Next button.
+    next: glib::WeakRef<gtk::Button>,
+    /// When it last put another card there.
     turned: Cell<Option<Instant>>,
     first_hero_key: RefCell<Option<String>>,
     /// Play callbacks for canvases built on the latest `set`.
@@ -53,6 +56,15 @@ fn hero_key(h: &Hero) -> String {
         Hero::Send { project, .. } => format!("send:{project}"),
         Hero::Hands { uuid } => format!("hands:{uuid}"),
         Hero::Call { uuid } => format!("call:{uuid}"),
+    }
+}
+
+/// Adds `b` to `flow`, where the arrows go to it and not to the cell GTK
+/// puts around it.
+fn put(flow: &gtk::FlowBox, b: &gtk::Button) {
+    flow.insert(b, -1);
+    if let Some(cell) = b.parent() {
+        cell.set_focusable(false);
     }
 }
 
@@ -106,6 +118,7 @@ impl NowView {
             snap: RefCell::new(Rc::new(Snapshot::default())),
             plan: RefCell::new(NowPlan::default()),
             skip: Cell::new(0),
+            next: glib::WeakRef::new(),
             turned: Cell::new(None),
             first_hero_key: RefCell::new(None),
             plays: RefCell::new(Vec::new()),
@@ -615,7 +628,7 @@ impl NowView {
             .build();
         primary.add_css_class("act");
         primary.add_css_class(btn_class);
-        ui::named(&primary, "press", &format!("hero:{}", hero_key(&hero)));
+        ui::does(&primary, &format!("hero:{}", hero_key(&hero)));
         let weak = Rc::downgrade(self);
         let h_clone = hero.clone();
         primary.connect_clicked(move |_| {
@@ -633,7 +646,7 @@ impl NowView {
                 .build();
             sa.add_css_class("act");
             sa.add_css_class("go");
-            ui::named(&sa, "press", &format!("send:{}", first_send.project));
+            ui::does(&sa, &format!("send:{}", first_send.project));
             let (tx, root, proj, trusted) = (
                 self.tx.clone(),
                 self.root.clone(),
@@ -647,16 +660,22 @@ impl NowView {
         if p.hero.len() > 1 {
             let next = gtk::Button::with_label("Next →");
             next.add_css_class("ghost");
-            ui::named(&next, "press", &format!("next:{}", hero_key(&hero)));
+            ui::does(&next, &format!("next:{}", hero_key(&hero)));
             let weak = Rc::downgrade(self);
             let len = p.hero.len();
             next.connect_clicked(move |_| {
                 if let Some(v) = weak.upgrade() {
+                    let on = v.next.upgrade().is_some_and(|b| b.is_focus());
                     v.skip.set((v.skip.get() + 1) % len);
                     v.turned.set(Some(Instant::now()));
                     v.render_hero();
+                    // The keyboard stays on it, for the one after.
+                    if let Some(next) = v.next.upgrade().filter(|_| on) {
+                        ui::focus_in_place(&next);
+                    }
                 }
             });
+            self.next.set(Some(&next));
             actions.append(&next);
         }
 
@@ -693,7 +712,7 @@ impl NowView {
                 let stop_btn = gtk::Button::with_label("Stop");
                 stop_btn.add_css_class("act");
                 stop_btn.add_css_class("burn");
-                ui::named(&stop_btn, "press", &format!("stop:{}", c.uuid));
+                ui::does(&stop_btn, &format!("stop:{}", c.uuid));
                 let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
                 stop_btn.connect_clicked(move |_| {
                     let _ = tx.send_blocking(Msg::Do(Action::Stop(uuid.clone())));
@@ -751,7 +770,7 @@ impl NowView {
                 .watch(&age_lbl, move |now| clock::span(now - since));
             r.append(&age_lbl);
             let btn = ui::row_button(&r, &["row", "slim"]);
-            ui::named(&btn, "press", &format!("open:{}", c.uuid));
+            ui::does(&btn, &format!("open:{}", c.uuid));
             let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
             btn.connect_clicked(move |_| open(&tx, &uuid));
             self.calm_box.append(&btn);
@@ -883,7 +902,7 @@ impl NowView {
                             .map(|c| format!("{}: {option}", c.title))
                             .unwrap_or_else(|| option.clone());
                         b.set_tooltip_text(Some(&tip));
-                        ui::named(&b, "press", &format!("rule:{uuid}:{option}"));
+                        ui::does(&b, &format!("rule:{uuid}:{option}"));
                         let (tx, uuid, option) = (self.tx.clone(), uuid.clone(), option.clone());
                         b.connect_clicked(move |_| {
                             let _ = tx
@@ -909,7 +928,7 @@ impl NowView {
                             .map(|c| format!("Keep heads-up on: {}", c.title))
                             .unwrap_or_default();
                         b.set_tooltip_text(Some(&tip));
-                        ui::named(&b, "press", &format!("keep:{uuid}:{text}"));
+                        ui::does(&b, &format!("keep:{uuid}:{text}"));
                         let (tx, uuid) = (self.tx.clone(), uuid.clone());
                         b.connect_clicked(move |_| {
                             let _ = tx.send_blocking(Msg::Do(Action::Keep(uuid.clone())));
@@ -929,7 +948,7 @@ impl NowView {
                 b.add_css_class("act");
                 b.add_css_class("choice");
                 b.add_css_class("slim-btn");
-                ui::named(&b, "press", &format!("rule:{}:{opt}", c.uuid));
+                ui::does(&b, &format!("rule:{}:{opt}", c.uuid));
                 if let Some(l) = b.child().and_downcast::<gtk::Label>() {
                     l.set_ellipsize(gtk::pango::EllipsizeMode::End);
                     l.set_xalign(0.0);
@@ -957,7 +976,7 @@ impl NowView {
             link.add_css_class("link-btn");
             if let Some(call_id) = p.open_calls.first().cloned() {
                 let tx = self.tx.clone();
-                ui::named(&link, "press", &format!("open:{call_id}"));
+                ui::does(&link, &format!("open:{call_id}"));
                 link.connect_clicked(move |_| open(&tx, &call_id));
             }
             foot.append(&link);
@@ -973,7 +992,7 @@ impl NowView {
             btn.add_css_class("act");
             btn.add_css_class("pick");
             let items = p.quick.clone();
-            ui::named(&btn, "press", &format!("approve:{items:?}"));
+            ui::does(&btn, &format!("approve:{items:?}"));
             let tx = self.tx.clone();
             btn.connect_clicked(move |_| {
                 for item in &items {
@@ -1092,7 +1111,7 @@ impl NowView {
                 ));
                 let pill = ui::row_button(&inner, &["row", "mini-pill"]);
                 pill.set_tooltip_text(Some(&format!("Copy go line for {}", m.project)));
-                ui::named(&pill, "press", &format!("send:{}", m.project));
+                ui::does(&pill, &format!("send:{}", m.project));
                 let (root, tx, proj, trusted) = (
                     self.root.clone(),
                     self.tx.clone(),
@@ -1100,7 +1119,7 @@ impl NowView {
                     m.trusted,
                 );
                 pill.connect_clicked(move |_| send(&root, &tx, &proj, trusted));
-                wrap_box.insert(&pill, -1);
+                put(&wrap_box, &pill);
             }
             let row = vbox(4);
             row.append(&label("Also idle:", &["dim", "small"]));
@@ -1117,7 +1136,7 @@ impl NowView {
             .build();
         btn.add_css_class("act");
         btn.add_css_class("go");
-        ui::named(&btn, "press", &format!("send:{}", top.project));
+        ui::does(&btn, &format!("send:{}", top.project));
         let (root, tx, proj, trusted) = (
             self.root.clone(),
             self.tx.clone(),
@@ -1246,7 +1265,7 @@ impl NowView {
             .build();
         btn.add_css_class("act");
         btn.add_css_class("caution");
-        ui::named(&btn, "press", &format!("start:{}", c.uuid));
+        ui::does(&btn, &format!("start:{}", c.uuid));
         let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
         btn.connect_clicked(move |_| {
             let _ = tx.send_blocking(Msg::Do(Action::Start(uuid.clone())));
@@ -1298,14 +1317,14 @@ impl NowView {
                 .watch(&age_lbl, move |now| clock::span(now - since));
             inner.append(&age_lbl);
             let b = ui::row_button(&inner, &["row", "tick-pill"]);
-            ui::named(&b, "press", &format!("open:{}", c.uuid));
+            ui::does(&b, &format!("open:{}", c.uuid));
             if run.stale && !run.person {
                 b.add_css_class("stale");
             }
             b.set_tooltip_text(Some(&c.title));
             let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
             b.connect_clicked(move |_| open(&tx, &uuid));
-            flow.insert(&b, -1);
+            put(&flow, &b);
         }
         strip.append(&flow);
         strip.append(&label("click any to open", &["dim", "small"]));

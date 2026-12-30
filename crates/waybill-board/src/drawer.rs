@@ -2,7 +2,7 @@
 //! What waits on the user, what it frees, and decisions answered in one
 //! click, without going to the board.
 
-use crate::shell::{Msg, World};
+use crate::shell::{CHANGED, Msg, PICK_REST, World};
 use crate::theme;
 use crate::ui::{self, chip, hbox, label, vbox};
 use crate::views::Tx;
@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use waybill_core::clock;
 use waybill_core::model::{Card, Snapshot};
 use waybill_core::plan;
@@ -53,6 +53,8 @@ struct Row {
     uuid: String,
     button: gtk::Button,
     options: Vec<String>,
+    /// When the options last changed under the user.
+    turned: Option<Instant>,
 }
 
 /// How many of a decision's options the drawer offers.
@@ -251,6 +253,10 @@ impl Drawer {
         let Some(choice) = n.checked_sub(1).and_then(|i| rows[at].options.get(i)) else {
             return false;
         };
+        if rows[at].turned.is_some_and(|t| t.elapsed() < PICK_REST) {
+            self.footer.toast(CHANGED, Tone::Info, Tone::Info.lasts());
+            return true;
+        }
         let rule = Action::Rule(rows[at].uuid.clone(), choice.clone());
         let _ = self.tx.send_blocking(Msg::Do(rule));
         true
@@ -400,16 +406,16 @@ impl Drawer {
         // was on. When that one is gone the keyboard is on nothing: on the
         // next row, the digit meant for this one would settle that.
         let place = ui::Place::of(&self.scroll, None);
-        self.rows.borrow_mut().clear();
+        let before = self.rows.take();
         ui::clear(&self.list);
         let drawer = plan::drawer(&s);
         // Alarms first: something broke, and it is not on the user's lane.
         for c in &drawer.alarms {
-            self.list.append(&self.row(&s, c));
+            self.list.append(&self.row(&s, c, &before));
         }
         // Then decisions: they are the ones a click here can settle.
         for c in &drawer.decisions {
-            self.list.append(&self.row(&s, c));
+            self.list.append(&self.row(&s, c, &before));
             let options = &c.options;
             let why = match c.why.as_deref() {
                 Some(w) if c.pick.is_some() => Some(format!("Why the pick: {w}")),
@@ -458,7 +464,7 @@ impl Drawer {
             }
         }
         for c in &drawer.rest {
-            self.list.append(&self.row(&s, c));
+            self.list.append(&self.row(&s, c, &before));
         }
         if drawer.more > 0 {
             self.list.append(&label(
@@ -496,7 +502,7 @@ impl Drawer {
         ));
     }
 
-    fn row(&self, s: &Snapshot, c: &Card) -> gtk::Button {
+    fn row(&self, s: &Snapshot, c: &Card, before: &[Row]) -> gtk::Button {
         let line = hbox(10);
         let badge = vbox(0);
         badge.add_css_class("d-mark");
@@ -552,13 +558,20 @@ impl Drawer {
         b.connect_clicked(move |_| {
             let _ = tx.send_blocking(Msg::Open(uuid.clone()));
         });
+        let options: Vec<String> = match c.decision {
+            true => c.options.iter().take(OPTIONS).cloned().collect(),
+            false => vec![],
+        };
+        let turned = match before.iter().find(|r| r.uuid == c.uuid) {
+            Some(r) if r.options != options => Some(Instant::now()),
+            Some(r) => r.turned,
+            None => None,
+        };
         self.rows.borrow_mut().push(Row {
             uuid: c.uuid.clone(),
             button: b.clone(),
-            options: match c.decision {
-                true => c.options.iter().take(OPTIONS).cloned().collect(),
-                false => vec![],
-            },
+            options,
+            turned,
         });
         b
     }

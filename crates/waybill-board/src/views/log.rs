@@ -173,12 +173,15 @@ fn draw(rows: &Rc<Rows>) {
         if f == current {
             b.add_css_class("active");
         }
+        ui::does(&b, &format!("filter:{f:?}"));
         let weak = Rc::downgrade(rows);
         b.connect_clicked(move |_| {
             if let Some(r) = weak.upgrade() {
                 r.filter
                     .set(if r.filter.get() == f { Filter::All } else { f });
+                let place = ui::Place::of(&r.filters, None);
                 draw(&r);
+                place.restore();
             }
         });
         rows.filters.append(&b);

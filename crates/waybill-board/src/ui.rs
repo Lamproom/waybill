@@ -315,7 +315,10 @@ pub struct Place {
     root: gtk::Widget,
     /// By the scroller's name and its place among those of that name.
     scrolled: HashMap<(String, usize), [Bar; 2]>,
+    /// The name of what the keyboard was on.
     focused: Option<String>,
+    /// That was something Enter presses.
+    pressed: bool,
 }
 
 /// How far one way of a scroller is scrolled, and in how much.
@@ -389,6 +392,7 @@ impl Place {
                     (key, bars)
                 })
                 .collect(),
+            pressed: focus.as_ref().is_some_and(|f| f.is::<gtk::Button>()),
             // Only a name `named` gave says which card it is about.
             focused: focus
                 .map(|f| f.widget_name().to_string())
@@ -405,51 +409,60 @@ impl Place {
                 v.put(&s.vadjustment());
             }
         }
-        let Some(name) = self.focused else { return };
         let mut found = None;
-        each(&self.root, &mut |w| {
-            if found.is_none() && w.widget_name() == name {
-                found = Some(w.clone());
-            }
-        });
-        if let Some(w) = found {
-            focus_in_place(&w);
+        if let Some(name) = self.focused {
+            each(&self.root, &mut |w| {
+                if found.is_none() && w.widget_name() == name {
+                    found = Some(w.clone());
+                }
+            });
+        }
+        match found {
+            Some(w) => focus_in_place(&w),
+            // The Enter meant for that button must not do what Enter does
+            // elsewhere.
+            None if self.pressed => unfocus(&self.root),
+            None => {}
         }
     }
 }
 
 /// Puts the keyboard on `w`, just made, without scrolling to it: until it is
 /// laid out, GTK takes it to be at the top of the list.
-fn focus_in_place(w: &gtk::Widget) {
-    let grab = |w: &gtk::Widget| match w.downcast_ref::<gtk::Entry>() {
+pub fn focus_in_place(w: &impl IsA<gtk::Widget>) {
+    let w: &gtk::Widget = w.as_ref();
+    let mut views = Vec::new();
+    let mut up = w.parent();
+    while let Some(p) = up {
+        up = p.parent();
+        views.extend(p.downcast::<gtk::Viewport>());
+    }
+    for v in &views {
+        v.set_scroll_to_focus(false);
+    }
+    match w.downcast_ref::<gtk::Entry>() {
         Some(e) => e.grab_focus_without_selecting(),
         None => w.grab_focus(),
     };
-    let view = w
-        .ancestor(gtk::Viewport::static_type())
-        .and_downcast::<gtk::Viewport>();
-    let Some(view) = view else {
-        grab(w);
-        return;
-    };
-    view.set_scroll_to_focus(false);
-    grab(w);
-    let (on, laid_out) = (w.downgrade(), Cell::new(false));
-    // Runs before the layout of each frame, so the second time it is done.
-    view.add_tick_callback(move |view, _| {
-        if !laid_out.replace(true) {
-            return glib::ControlFlow::Continue;
-        }
-        view.set_scroll_to_focus(true);
-        // An arrow key has moved it on meanwhile.
-        if let Some(now) = focus_of(view)
-            && now.is_ancestor(view)
-            && on.upgrade().is_some_and(|on| on != now)
-        {
-            view.scroll_to(&now, None);
-        }
-        glib::ControlFlow::Break
-    });
+    for view in views {
+        let (on, laid_out) = (w.downgrade(), Cell::new(false));
+        // Runs before the layout of each frame, so the second time it is
+        // done.
+        view.add_tick_callback(move |view, _| {
+            if !laid_out.replace(true) {
+                return glib::ControlFlow::Continue;
+            }
+            view.set_scroll_to_focus(true);
+            // An arrow key has moved it on meanwhile.
+            if let Some(now) = focus_of(view)
+                && now.is_ancestor(view)
+                && on.upgrade().is_some_and(|on| on != now)
+            {
+                view.scroll_to(&now, None);
+            }
+            glib::ControlFlow::Break
+        });
+    }
 }
 
 /// Enter or Space on the button the keyboard is on presses it at once,
@@ -471,10 +484,17 @@ pub fn press_button(w: &impl IsA<gtk::Widget>, key: gtk::gdk::Key, fresh: bool) 
 }
 
 /// The name a card's row goes by, so the keyboard finds it again after the
-/// list is rebuilt. A button goes by "press" and all it does: the keyboard
-/// never comes back to one that would do something else.
+/// list is rebuilt.
 pub fn named(w: &impl IsA<gtk::Widget>, what: &str, uuid: &str) {
     w.as_ref().set_widget_name(&format!("{what}:{uuid}"));
+}
+
+/// Names a button by all it `does`, so that the keyboard finds it again but
+/// never comes back to one that does something else. A click leaves the
+/// keyboard where it is: Enter then still means what the page says.
+pub fn does(b: &impl IsA<gtk::Widget>, does: &str) {
+    named(b, "press", does);
+    b.as_ref().set_focus_on_click(false);
 }
 
 /// Whether two readings would draw the same, but for the time and for

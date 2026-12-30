@@ -2,13 +2,14 @@
 //! note laid out beside its visits, what it waits on and what it frees, and
 //! a row of buttons that each print their key.
 
-use crate::shell::{Msg, World};
+use crate::shell::{CHANGED, Msg, PICK_REST, World};
 use crate::ui::{self, chip, esc, hbox, label, vbox};
 use crate::views::Tx;
 use gtk::glib;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Instant;
 use waybill_core::act::NewTask;
 use waybill_core::claim::HoldState;
 use waybill_core::clock;
@@ -20,11 +21,17 @@ type Run = Rc<dyn Fn()>;
 
 pub struct Detail {
     pub root: gtk::Box,
+    scroll: gtk::ScrolledWindow,
     body: gtk::Box,
     tx: Tx,
     world: Rc<World>,
     /// The keys that work on the card being shown.
     keys: RefCell<Vec<(char, Run)>>,
+    /// The card drawn last, and what each key that acts at once does to it.
+    does: RefCell<(String, Vec<(char, String)>)>,
+    /// When the card last changed under the user, and the keys that do
+    /// something else since.
+    turned: RefCell<Option<(Instant, Vec<char>)>>,
     /// What the user is typing in, so a refresh of the list does not
     /// rebuild it under their hands. One of each kind at most.
     forms: RefCell<Vec<Form>>,
@@ -61,14 +68,18 @@ struct Form {
     answered: Rc<dyn Fn(bool)>,
 }
 
+/// The row and the key of a button that asks for a line. Its label can
+/// change with the card.
+type Asker = (&'static str, Option<char>);
+
 /// A line or a note as the user left it.
 #[derive(Clone)]
 struct Draft {
     /// The form it is typed in, also once that is made again.
     id: u64,
     card: String,
-    /// The label of the button that asked for the line; `None` for the note.
-    line: Option<String>,
+    /// The button that asked for the line; `None` for the note.
+    line: Option<Asker>,
     text: String,
     /// What the note said when they began, so that saving can tell whether
     /// it changed meanwhile.
@@ -78,16 +89,21 @@ struct Draft {
     sent: Option<String>,
 }
 
-/// A new task as the user left it.
-#[derive(Clone)]
+/// The new-task form as the user left it.
 struct Begun {
     id: u64,
+    now: Fields,
+    /// What was sent and has not been answered yet.
+    sent: Option<Fields>,
+}
+
+#[derive(Clone, PartialEq)]
+struct Fields {
     title: String,
     project: String,
     priority: char,
     mine: bool,
     note: String,
-    sent: bool,
 }
 
 /// Everything the pane shows of a card, to tell whether it has to be drawn
@@ -132,13 +148,17 @@ impl Detail {
         root.add_css_class("detail");
         root.set_focusable(true);
         let body = vbox(14);
-        root.append(&ui::scrolled(&body));
+        let scroll = ui::scrolled(&body);
+        root.append(&scroll);
         let d = Rc::new(Detail {
             root,
+            scroll,
             body,
             tx,
             world,
             keys: RefCell::new(vec![]),
+            does: RefCell::default(),
+            turned: RefCell::default(),
             forms: RefCell::new(vec![]),
             numbered: Cell::new(0),
             drafts: RefCell::default(),
@@ -185,7 +205,7 @@ impl Detail {
     /// and could still come back.
     pub fn drop_new(&self) {
         let mut begun = self.begun.borrow_mut();
-        if begun.as_ref().is_some_and(|b| !b.sent) {
+        if begun.as_ref().is_some_and(|b| b.sent.is_none()) {
             begun.take();
         }
     }
@@ -255,10 +275,10 @@ impl Detail {
         {
             let mut begun = self.begun.borrow_mut();
             if begun.as_ref().is_some_and(|b| b.id == id) {
-                if went {
+                let sent = begun.as_mut().and_then(|b| b.sent.take());
+                // Written on since, it is the next one.
+                if went && begun.as_ref().map(|b| &b.now) == sent.as_ref() {
                     begun.take();
-                } else if let Some(b) = begun.as_mut() {
-                    b.sent = false;
                 }
             }
         }
@@ -294,8 +314,23 @@ impl Detail {
         }
     }
 
-    /// Runs the action bound to `key`, if the card has one.
+    /// Back to the card's title.
+    pub fn to_top(&self) {
+        self.scroll.vadjustment().set_value(0.0);
+    }
+
+    /// Runs the action bound to `key`, if the card has one. Not when the card
+    /// changed a moment ago and the key did something else until then.
     pub fn key(&self, key: char) -> bool {
+        let turned = self
+            .turned
+            .borrow()
+            .as_ref()
+            .is_some_and(|(at, keys)| at.elapsed() < PICK_REST && keys.contains(&key));
+        if turned {
+            self.send(Msg::Said(CHANGED.into()));
+            return true;
+        }
         let run = self
             .keys
             .borrow()
@@ -340,6 +375,9 @@ impl Detail {
     /// A button for one of the card's offers. One that asks for a line
     /// opens a prompt in `slot` first.
     fn offer(self: &Rc<Self>, offer: &Offer, uuid: &str, slot: &gtk::Box) -> gtk::Button {
+        if let (None, Some(key)) = (&offer.ask, offer.key) {
+            self.does.borrow_mut().1.push((key, offer.words.clone()));
+        }
         let run: Run = match &offer.ask {
             None => match offer.action(uuid, "") {
                 Some(action) => self.doing(action),
@@ -356,14 +394,16 @@ impl Detail {
                     if let (Some(d), Some(sl)) = (me.upgrade(), sl.upgrade()) {
                         // One on its way is done with: this is the next.
                         let left = d
-                            .left(|d| d.card == u && d.line.as_ref() == Some(&o.label))
+                            .left(|d| d.card == u && d.line == Some((o.group, o.key)))
                             .filter(|d| d.sent.is_none());
                         d.prompt(&sl, &u, &o, left, true);
                     }
                 })
             }
         };
-        self.button(&offer.label, offer.key, offer.style, run)
+        let b = self.button(&offer.label, offer.key, offer.style, run);
+        ui::does(&b, &format!("{uuid}:{}", offer.words));
+        b
     }
 
     /// Copies the card's short uuid, the name the command line and the
@@ -377,6 +417,7 @@ impl Detail {
             }
         });
         let b = self.button("Copy", Some('y'), "", run);
+        ui::does(&b, "copy");
         b.add_css_class("small");
         b.set_valign(gtk::Align::Center);
         b
@@ -427,6 +468,7 @@ impl Detail {
             }
         });
         let b = self.button(&offer.label, offer.key, offer.style, run);
+        ui::does(&b, &format!("{uuid}:{}", offer.words));
         *shown.borrow_mut() = b.downgrade();
         b
     }
@@ -454,6 +496,7 @@ impl Detail {
         });
         let close = close.build();
         close.add_css_class("act");
+        ui::does(&close, "close");
         let tx = self.tx.clone();
         close.connect_clicked(move |_| {
             let _ = tx.send_blocking(Msg::Close);
@@ -510,13 +553,13 @@ impl Detail {
             }
         });
         let draft = {
-            let (card, line) = (uuid.to_string(), offer.label.clone());
+            let (card, line) = (uuid.to_string(), (offer.group, offer.key));
             move |e: &gtk::Entry, sent: bool| {
                 let text = e.text().to_string();
                 Draft {
                     id,
                     card: card.clone(),
-                    line: Some(line.clone()),
+                    line: Some(line),
                     base: String::new(),
                     cursor: e.position(),
                     sent: sent.then(|| text.clone()),
@@ -571,6 +614,7 @@ impl Detail {
         self.clocks.clear();
         self.keys.borrow_mut().clear();
         self.leave();
+        let before = self.does.replace((c.uuid.clone(), vec![]));
         let note_text = self.world.note(c);
         *self.shown.borrow_mut() = Some(Shown::of(s, c, note_text.clone()));
 
@@ -613,6 +657,7 @@ impl Detail {
                     Some(d) => {
                         let (tx, u) = (self.tx.clone(), d.uuid.clone());
                         let b = gtk::Button::with_label(&d.title);
+                        ui::does(&b, &format!("open:{}", d.uuid));
                         b.add_css_class("act");
                         b.add_css_class("duplicate");
                         b.connect_clicked(move |_| {
@@ -710,11 +755,22 @@ impl Detail {
                 let asked = offers
                     .iter()
                     .flat_map(|o| std::iter::once(o).chain(&o.choices))
-                    .find(|o| o.ask.is_some() && Some(&o.label) == left.line.as_ref());
+                    .find(|o| o.ask.is_some() && Some((o.group, o.key)) == left.line);
                 if let Some(o) = asked {
                     self.prompt(&slot, &uuid, o, Some(left), false);
                 }
             }
+        }
+
+        if before.0 == c.uuid {
+            let does = &self.does.borrow().1;
+            let other = does.iter().filter(|d| !before.1.contains(d));
+            let keys: Vec<char> = other.map(|(k, _)| *k).collect();
+            if !keys.is_empty() {
+                self.turned.replace(Some((Instant::now(), keys)));
+            }
+        } else {
+            self.turned.take();
         }
 
         let dropped_as = gone.map(|o| format!("dropped: {}", o.name().to_lowercase()));
@@ -806,7 +862,7 @@ impl Detail {
         let note_box = vbox(0);
         if open {
             let (me, nb, card) = (Rc::downgrade(self), note_box.downgrade(), c.clone());
-            head.append(&self.button(
+            let edit = self.button(
                 if note_text.is_some() {
                     "Edit"
                 } else {
@@ -819,7 +875,9 @@ impl Detail {
                         d.edit_note(&nb, &card, true);
                     }
                 }),
-            ));
+            );
+            ui::does(&edit, &format!("{uuid}:edit"));
+            head.append(&edit);
         }
         self.body.append(&head);
         put_note(&note_box, note_text.as_deref());
@@ -965,6 +1023,10 @@ impl Detail {
                 return;
             }
             d.end(id);
+            // Not from Save or Cancel on to whatever is next to them.
+            if ui::focus_of(&slot).is_some_and(|f| f.is_ancestor(&slot)) {
+                d.root.grab_focus();
+            }
             put_note(&slot, Some(saved.as_str()).filter(|t| !t.trim().is_empty()));
             d.redraw();
         });
@@ -1014,29 +1076,31 @@ impl Detail {
         ui::clear(&self.body);
         self.clocks.clear();
         self.keys.borrow_mut().clear();
+        self.does.take();
         self.leave();
         self.shown.take();
         self.top(&[label("New task", &["section"])]);
         // The one left half written, unless this is another.
         let left = self.begun.take().filter(|_| title.is_empty());
         let id = left.as_ref().map_or_else(|| self.number(), |b| b.id);
+        let project = s.pulse.projects.first().map(|p| p.name.clone());
         let begun = left.unwrap_or_else(|| Begun {
             id,
-            title: title.to_string(),
-            project: s
-                .pulse
-                .projects
-                .first()
-                .map(|p| p.name.clone())
-                .unwrap_or_default(),
-            priority: 'M',
-            mine: false,
-            note: String::new(),
-            sent: false,
+            now: Fields {
+                title: title.to_string(),
+                project: project.unwrap_or_default(),
+                priority: 'M',
+                mine: false,
+                note: String::new(),
+            },
+            sent: None,
         });
+        let first = begun.now.clone();
+        let waits = begun.sent.is_some();
+        *self.begun.borrow_mut() = Some(begun);
 
         let entry = gtk::Entry::new();
-        entry.set_text(&begun.title);
+        entry.set_text(&first.title);
         entry.set_placeholder_text(Some("Imperative and short: Wire the victory screen"));
         entry.add_css_class("prompt");
         let count = label("", &["dim", "small", "num"]);
@@ -1064,20 +1128,20 @@ impl Detail {
         let project = gtk::Entry::new();
         project.add_css_class("prompt");
         project.set_placeholder_text(Some("project"));
-        project.set_text(&begun.project);
+        project.set_text(&first.project);
         let hint = ui::wrapped(&names.join("  "), &["dim", "small"], 3);
         self.body.append(&label("Project", &["dim"]));
         self.body.append(&project);
         self.body.append(&hint);
 
         let row = hbox(6);
-        let priority = Rc::new(Cell::new(begun.priority));
+        let priority = Rc::new(Cell::new(first.priority));
         let buttons: Vec<gtk::ToggleButton> = ['H', 'M', 'L']
             .iter()
             .map(|p| {
                 let b = gtk::ToggleButton::with_label(&p.to_string());
                 b.add_css_class("act");
-                b.set_active(*p == begun.priority);
+                b.set_active(*p == first.priority);
                 row.append(&b);
                 b
             })
@@ -1095,7 +1159,7 @@ impl Detail {
         }
         let mine = gtk::CheckButton::with_label("It needs my hands");
         mine.set_margin_start(10);
-        mine.set_active(begun.mine);
+        mine.set_active(first.mine);
         row.append(&mine);
         self.body.append(&label("Priority", &["dim"]));
         self.body.append(&row);
@@ -1104,7 +1168,7 @@ impl Detail {
         note.set_wrap_mode(gtk::WrapMode::WordChar);
         note.set_monospace(true);
         note.add_css_class("editor");
-        note.buffer().set_text(&begun.note);
+        note.buffer().set_text(&first.note);
         // Esc in any field closes the form, the way it closes a card.
         for w in [
             entry.upcast_ref::<gtk::Widget>(),
@@ -1130,7 +1194,7 @@ impl Detail {
         add.add_css_class("act");
         add.add_css_class("go");
         add.set_halign(gtk::Align::Start);
-        add.set_sensitive(!begun.sent);
+        add.set_sensitive(!waits);
         // Kept as it is, for when another card is opened over the form.
         let keep: Rc<dyn Fn()> = {
             let (me, entry, project, mine, note, priority) = (
@@ -1152,20 +1216,18 @@ impl Detail {
                     return;
                 };
                 let b = note.buffer();
-                let mut begun = d.begun.borrow_mut();
-                let sent = begun.as_ref().is_some_and(|b| b.id == id && b.sent);
-                *begun = Some(Begun {
-                    id,
+                let now = Fields {
                     title: entry.text().to_string(),
                     project: project.text().to_string(),
                     priority: priority.get(),
                     mine: mine.is_active(),
                     note: b.text(&b.start_iter(), &b.end_iter(), false).to_string(),
-                    sent,
-                });
+                };
+                let mut begun = d.begun.borrow_mut();
+                let sent = begun.take().filter(|b| b.id == id).and_then(|b| b.sent);
+                *begun = Some(Begun { id, now, sent });
             })
         };
-        *self.begun.borrow_mut() = Some(begun);
         for w in [&entry, &project] {
             let keep = keep.clone();
             w.connect_changed(move |_| keep());
@@ -1179,10 +1241,10 @@ impl Detail {
         note.buffer().connect_changed(move |_| keep());
         let (me, button) = (Rc::downgrade(self), add.downgrade());
         self.begin(Kind::NewTask, id, move |went| {
-            if went {
-                if let Some(d) = me.upgrade() {
-                    d.send(Msg::Close);
-                }
+            let Some(d) = me.upgrade() else { return };
+            // Written on since, the form stays open for the next one.
+            if went && d.begun.borrow().is_none() {
+                d.send(Msg::Close);
             } else if let Some(b) = button.upgrade() {
                 b.set_sensitive(true);
             }
@@ -1208,12 +1270,16 @@ impl Detail {
                 ) else {
                     return;
                 };
-                if entry.text().trim().is_empty() || !button.is_sensitive() {
+                if entry.text().trim().is_empty() {
+                    return;
+                }
+                if !button.is_sensitive() {
+                    d.send(Msg::Said("The last one is still being added.".into()));
                     return;
                 }
                 button.set_sensitive(false);
                 if let Some(b) = d.begun.borrow_mut().as_mut() {
-                    b.sent = true;
+                    b.sent = Some(b.now.clone());
                 }
                 let b = note.buffer();
                 d.send(Msg::Submit(
@@ -1262,6 +1328,7 @@ impl Detail {
             line.append(&t);
             line.append(&label("→", &["dim"]));
             let b = ui::row_button(&line, &["row", "slim"]);
+            ui::does(&b, &format!("open:{}", c.uuid));
             let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
             b.connect_clicked(move |_| {
                 let _ = tx.send_blocking(Msg::Open(uuid.clone()));
