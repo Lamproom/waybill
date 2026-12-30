@@ -185,10 +185,9 @@ fn a_config_that_does_not_load_writes_nothing() {
             list.refused(&["serve", "--listen", "127.0.0.1:0"])
                 .contains("nothing is served")
         );
-        // Looking still works, with a word about it.
-        let out = list.run(&["lanes"]);
-        assert!(out.status.success());
-        assert!(String::from_utf8_lossy(&out.stderr).contains("config ignored"));
+        // Looking says why too: the defaults may name another list, and an
+        // empty one there once made the lamp calm.
+        assert!(list.refused(&["lanes"]).contains("did not load"));
     }
     assert_eq!(list.export(), before);
 }

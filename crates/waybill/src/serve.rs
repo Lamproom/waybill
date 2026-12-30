@@ -9,11 +9,10 @@ use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use serde::Deserialize;
 use serde_json::json;
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use waybill_core::act::NewTask;
@@ -35,6 +34,11 @@ const MAX_HEAD: u64 = 16 << 10;
 const ARRIVE: Duration = Duration::from_secs(20);
 /// How many requests are served at once. A phone makes two or three.
 const MAX_OPEN: usize = 48;
+/// How many of them one address may hold, so that a machine that opens
+/// connections and says nothing leaves room for the phone.
+const MAX_PER_PEER: usize = 12;
+/// An answer shorter than this is sent as it is.
+const GZIP_FROM: usize = 1_024;
 /// How many answered requests are kept, so a retry is not done twice.
 const ANSWERED: usize = 64;
 
@@ -106,7 +110,7 @@ fn own(path: &std::path::Path) -> anyhow::Result<()> {
 
 /// This machine's address on the network it routes through. Connecting a
 /// UDP socket sends nothing; it only picks the interface.
-fn lan_ip() -> Option<std::net::IpAddr> {
+fn lan_ip() -> Option<IpAddr> {
     let s = UdpSocket::bind("0.0.0.0:0").ok()?;
     s.connect("192.0.2.1:9").ok()?;
     Some(s.local_addr().ok()?.ip())
@@ -204,6 +208,12 @@ impl Server {
         let stamp = crate::watch::config_stamp();
         let mut last = self.config.lock().unwrap_or_else(|e| e.into_inner());
         if stamp == last.stamp {
+            // Taskwarrior could not say where the list is; ask again.
+            if last.data_dir.is_none() && !self.demo {
+                last.data_dir = waybill_core::load::data_dir(&last.cfg);
+                last.notes_dir =
+                    waybill_core::load::notes_dir_from(&last.cfg, last.data_dir.as_deref());
+            }
             return (
                 last.cfg.clone(),
                 last.data_dir.clone(),
@@ -324,7 +334,10 @@ impl Server {
         let snap = if self.demo {
             waybill_core::demo::snapshot(now, Zone::Local)
         } else {
-            waybill_core::load::snapshot(&cfg, notes.as_deref(), now, Zone::Local)
+            // One that failed keeps the cards the phone has, and says so.
+            let old = self.snap().0;
+            let new = waybill_core::load::snapshot(&cfg, notes.as_deref(), now, Zone::Local);
+            Snapshot::after(&old, new)
         };
         let palette = Palette::from_config(&cfg);
         let options: BTreeMap<String, Vec<String>> = snap
@@ -334,8 +347,11 @@ impl Server {
             .map(|c| (c.uuid.clone(), c.options.clone()))
             .collect();
         let version = {
-            let cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
+            let mut cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
             if same_screen(&cur, &snap, &palette, &options, hour) {
+                // The same to look at, but as of now: what is due next is
+                // counted from this reading.
+                cur.snap = Arc::new(snap);
                 return Ok(());
             }
             // Versions start from the clock, so a phone's number from before a
@@ -344,7 +360,7 @@ impl Server {
         };
         let mut screen = wire::screen(&snap, &palette, options.clone(), self.demo);
         screen.version = version;
-        let mut glance = wire::glance(&snap, &options);
+        let mut glance = wire::glance(&snap, &options, &palette);
         glance.version = version;
         let screen_json = Arc::new(serde_json::to_string(&screen)?);
         let glance_json = Arc::new(serde_json::to_string(&glance)?);
@@ -451,6 +467,8 @@ struct Request {
     path: String,
     query: String,
     auth: Option<String>,
+    /// The phone takes a gzipped answer.
+    gzip: bool,
     body: Vec<u8>,
 }
 
@@ -469,7 +487,7 @@ fn read_request(r: &mut impl Read) -> anyhow::Result<Request> {
         Some((p, q)) => (p.to_string(), q.to_string()),
         None => (target, String::new()),
     };
-    let (mut auth, mut length) = (None, 0usize);
+    let (mut auth, mut length, mut gzip) = (None, 0usize, false);
     for _ in 0..100 {
         if head_line(&mut head, &mut line)? == 0 || line.trim().is_empty() {
             break;
@@ -477,6 +495,7 @@ fn read_request(r: &mut impl Read) -> anyhow::Result<Request> {
         if let Some((k, v)) = line.split_once(':') {
             match k.trim().to_ascii_lowercase().as_str() {
                 "authorization" => auth = Some(v.trim().to_string()),
+                "accept-encoding" => gzip = takes_gzip(v),
                 "content-length" => length = v.trim().parse().unwrap_or(0),
                 _ => {}
             }
@@ -492,11 +511,37 @@ fn read_request(r: &mut impl Read) -> anyhow::Result<Request> {
         path,
         query,
         auth,
+        gzip,
         body,
     })
 }
 
-fn respond(w: &mut impl Write, status: u16, body: &str) -> std::io::Result<()> {
+/// Whether an `Accept-Encoding` value asks for gzip and does not rule it out.
+fn takes_gzip(v: &str) -> bool {
+    v.split(',').any(|one| {
+        let mut parts = one.split(';').map(str::trim);
+        parts
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case("gzip"))
+            && !parts.any(|q| {
+                q.strip_prefix("q=")
+                    .is_some_and(|q| q.parse::<f32>().is_ok_and(|q| q == 0.0))
+            })
+    })
+}
+
+fn respond(w: &mut impl Write, status: u16, body: &str, gzip: bool) -> std::io::Result<()> {
+    let packed = (gzip && body.len() >= GZIP_FROM)
+        .then(|| {
+            let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            z.write_all(body.as_bytes())?;
+            z.finish()
+        })
+        .transpose()?;
+    let (encoding, body) = match &packed {
+        Some(p) => ("Content-Encoding: gzip\r\n", p.as_slice()),
+        None => ("", body.as_bytes()),
+    };
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
@@ -508,10 +553,11 @@ fn respond(w: &mut impl Write, status: u16, body: &str) -> std::io::Result<()> {
     };
     write!(
         w,
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\n\
-         Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\n{encoding}\
+         Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     )?;
+    w.write_all(body)?;
     w.flush()
 }
 
@@ -757,7 +803,7 @@ fn handle(server: &Server, tcp: TcpStream, tls: Option<Arc<rustls::ServerConfig>
         _ => return,
     };
     let (status, body) = route(server, &req);
-    let _ = respond(&mut stream, status, body.as_str());
+    let _ = respond(&mut stream, status, body.as_str(), req.gzip);
     eprintln!(
         "{peer} {} {} {status}",
         shown(&req.method),
@@ -843,18 +889,22 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
         if demo { ", the demo list" } else { "" },
     );
 
-    // Reread when the database, a note or a claim changes, on the hour (for
-    // the Log's week), or when an active claim's process exits.
+    // Reread when the database, a note, a claim or the theme changes, on the
+    // hour (for the Log's week), when a parked task comes due, when an
+    // active claim's process exits, and each minute while it cannot be read.
     let watcher = server.clone();
     std::thread::spawn(move || {
         #[cfg(target_os = "linux")]
         {
-            let claims_dir = (!watcher.demo).then(waybill_core::claim::dir);
-            let (_, data, notes) = watcher.config();
+            let claims_dirs = match watcher.demo {
+                true => vec![],
+                false => waybill_core::claim::dirs().to_vec(),
+            };
+            let (_, mut data, mut notes) = watcher.config();
             let mut dw = crate::watch::DirWatch::open(
                 data.as_deref(),
                 notes.as_deref(),
-                claims_dir.as_deref(),
+                &claims_dirs,
                 false,
             );
             if dw.is_some() {
@@ -867,23 +917,28 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
                     let start_hour = clock::now().div_euclid(clock::HOUR);
                     loop {
                         let now = clock::now();
-                        let mut timeout = crate::watch::until_next_hour(now);
+                        let (snap, _) = watcher.snap();
+                        let mut timeout = crate::watch::until_next_hour(now)
+                            .min(crate::watch::until_outdated(&snap, now));
                         if let Some(ct) = claim_watch.as_ref().and_then(|cw| cw.timeout(now)) {
                             timeout = timeout.min(ct);
                         }
                         let Some(w) = dw.as_ref() else { break };
-                        let (wake, resync) = w.wait(Some(timeout), |name| {
+                        let (wake, resync) = w.wait(timeout, |name| {
                             name.to_str().is_some_and(|n| n.ends_with(".md"))
                         });
                         match wake {
                             crate::watch::Wake::Closed => return,
                             crate::watch::Wake::Changed => {
-                                let (_, data, notes) = watcher.config();
-                                if resync {
+                                let before = (data, notes);
+                                (_, data, notes) = watcher.config();
+                                // The first config that loads may name a
+                                // folder nothing watches yet.
+                                if resync || before != (data.clone(), notes.clone()) {
                                     dw = crate::watch::DirWatch::open(
                                         data.as_deref(),
                                         notes.as_deref(),
-                                        claims_dir.as_deref(),
+                                        &claims_dirs,
                                         false,
                                     );
                                 }
@@ -891,7 +946,8 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
                             }
                             crate::watch::Wake::Timeout => {
                                 let now = clock::now();
-                                if now.div_euclid(clock::HOUR) != start_hour {
+                                let (snap, _) = watcher.snap();
+                                if now.div_euclid(clock::HOUR) != start_hour || snap.outdated(now) {
                                     break;
                                 }
                                 if let Some(cw) = claim_watch.as_mut()
@@ -922,7 +978,7 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
                 let (_, data, notes) = watcher.config();
                 let mut dirs: Vec<PathBuf> = data.into_iter().collect();
                 dirs.extend(notes);
-                dirs.push(waybill_core::claim::dir());
+                dirs.extend(waybill_core::claim::dirs());
                 dirs
             };
             let seen = crate::bar::signature(&dirs);
@@ -939,17 +995,17 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
         }
     });
 
-    let open = Arc::new(AtomicUsize::new(0));
+    let open = Seats::default();
     for tcp in socket.incoming() {
         let Ok(tcp) = tcp else {
             // Out of file descriptors, say: wait for one to come back.
             std::thread::sleep(Duration::from_millis(100));
             continue;
         };
-        let seat = Seat::take(&open);
-        if open.load(Ordering::Relaxed) > MAX_OPEN {
+        let peer = tcp.peer_addr().map(|a| a.ip()).ok();
+        let Some(seat) = Seat::take(&open, peer) else {
             continue;
-        }
+        };
         let (server, tls) = (server.clone(), tls.clone());
         std::thread::spawn(move || {
             let _seat = seat;
@@ -959,20 +1015,38 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The requests being served, by who makes them.
+type Seats = Arc<Mutex<HashMap<Option<IpAddr>, usize>>>;
+
 /// One of the requests being served, given back when it is done, a panic
 /// included.
-struct Seat(Arc<AtomicUsize>);
+struct Seat(Seats, Option<IpAddr>);
 
 impl Seat {
-    fn take(open: &Arc<AtomicUsize>) -> Seat {
-        open.fetch_add(1, Ordering::Relaxed);
-        Seat(open.clone())
+    /// `None` when every seat is taken, or this address has its share.
+    fn take(open: &Seats, peer: Option<IpAddr>) -> Option<Seat> {
+        let mut by = open.lock().unwrap_or_else(|e| e.into_inner());
+        if by.values().sum::<usize>() >= MAX_OPEN {
+            return None;
+        }
+        let mine = by.entry(peer).or_insert(0);
+        if *mine >= MAX_PER_PEER {
+            return None;
+        }
+        *mine += 1;
+        Some(Seat(open.clone(), peer))
     }
 }
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
+        let mut by = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = by.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                by.remove(&self.1);
+            }
+        }
     }
 }
 
@@ -1040,6 +1114,46 @@ pub fn pair(fresh: bool, url_override: Option<&str>) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn one_address_cannot_take_every_seat() {
+        let open = Seats::default();
+        let ip = |n: u8| Some(IpAddr::from([10, 0, 0, n]));
+        let held: Vec<Seat> = (0..MAX_OPEN)
+            .filter_map(|_| Seat::take(&open, ip(1)))
+            .collect();
+        assert_eq!(held.len(), MAX_PER_PEER);
+        let phone = Seat::take(&open, ip(2));
+        assert!(phone.is_some());
+        drop((held, phone));
+        assert!(open.lock().unwrap().is_empty());
+        let many: Vec<Seat> = (0..100).filter_map(|n| Seat::take(&open, ip(n))).collect();
+        assert_eq!(many.len(), MAX_OPEN);
+    }
+
+    #[test]
+    fn a_long_answer_is_packed_for_who_asks() {
+        assert!(takes_gzip("gzip"));
+        assert!(takes_gzip("br, gzip;q=0.5"));
+        assert!(!takes_gzip("identity"));
+        assert!(!takes_gzip("gzip;q=0"));
+        let body = "waybill ".repeat(1_000);
+        let mut out = Vec::new();
+        respond(&mut out, 200, &body, true).unwrap();
+        let at = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        let head = String::from_utf8_lossy(&out[..at]).into_owned();
+        assert!(head.contains("Content-Encoding: gzip"));
+        assert!(head.contains(&format!("Content-Length: {}\r\n", out.len() - at)));
+        let mut back = String::new();
+        flate2::read::GzDecoder::new(&out[at..])
+            .read_to_string(&mut back)
+            .unwrap();
+        assert_eq!(back, body);
+        let mut plain = Vec::new();
+        respond(&mut plain, 200, &body, false).unwrap();
+        assert!(plain.ends_with(body.as_bytes()));
+    }
 
     #[test]
     fn a_pair_link_carries_the_server_and_the_token() {
@@ -1237,7 +1351,7 @@ mod tests {
         unsafe { libc::close(fds[0]) };
         // SAFETY: fds[1] is a valid owned write fd.
         let mut writer = unsafe { std::fs::File::from_raw_fd(fds[1]) };
-        let err = respond(&mut writer, 200, "{}").unwrap_err();
+        let err = respond(&mut writer, 200, "{}", false).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
     }
 }

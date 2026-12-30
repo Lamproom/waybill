@@ -52,6 +52,17 @@ impl Cached {
         }
     }
 
+    /// Asks Taskwarrior for its folder again when it could not say before:
+    /// without it nothing tells a write to the list.
+    fn find_folders(&mut self) -> bool {
+        if self.data_dir.is_some() || self.cfg.broken.is_some() {
+            return false;
+        }
+        self.data_dir = waybill_core::load::data_dir(&self.cfg);
+        self.notes_dir = waybill_core::load::notes_dir_from(&self.cfg, self.data_dir.as_deref());
+        self.data_dir.is_some()
+    }
+
     fn reload_if_changed(&mut self) -> bool {
         let stamp = crate::watch::config_stamp();
         if stamp == self.stamp {
@@ -85,19 +96,33 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
     };
     let mut last = String::new();
     #[cfg(target_os = "linux")]
+    let claims_dirs = match demo {
+        true => vec![],
+        false => waybill_core::claim::dirs().to_vec(),
+    };
+    #[cfg(target_os = "linux")]
     let mut watcher = crate::watch::DirWatch::open(
         cached.data_dir.as_deref(),
         cached.notes_dir.as_deref(),
-        (!demo).then(waybill_core::claim::dir).as_deref(),
+        &claims_dirs,
         true,
     );
     loop {
+        if !demo && cached.find_folders() {
+            #[cfg(target_os = "linux")]
+            {
+                watcher = crate::watch::DirWatch::open(
+                    cached.data_dir.as_deref(),
+                    cached.notes_dir.as_deref(),
+                    &claims_dirs,
+                    true,
+                );
+            }
+        }
         let now = clock::now();
-        #[cfg(target_os = "linux")]
-        let snap_day = Zone::Local.day(now);
-        let (line, _next_wait, _open_decisions) = {
-            let (snap, next_wait) = if demo {
-                (waybill_core::demo::snapshot(now, Zone::Local), None)
+        let (line, _snap, _open_decisions) = {
+            let snap = if demo {
+                waybill_core::demo::snapshot(now, Zone::Local)
             } else {
                 waybill_core::load::bar_snapshot(
                     &cached.cfg,
@@ -117,7 +142,7 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
             };
             let line =
                 serde_json::to_string(&waybill_core::lamp::bar_line(&snap, &cached.cfg.bar))?;
-            (line, next_wait, decisions)
+            (line, snap, decisions)
         };
         if line != last {
             let mut out = std::io::stdout().lock();
@@ -130,7 +155,6 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
         #[cfg(target_os = "linux")]
         {
             if let Some(w) = watcher.as_ref() {
-                let claims_dir = (!demo).then(waybill_core::claim::dir);
                 let mut claim_watch = if demo {
                     None
                 } else {
@@ -138,16 +162,12 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
                 };
                 loop {
                     let now = clock::now();
-                    let mut timeout = crate::watch::until_next_midnight(now, Zone::Local);
-                    if let Some(wait_at) = _next_wait {
-                        let d = Duration::from_secs((wait_at - now).max(1) as u64);
-                        timeout = timeout.min(d);
-                    }
+                    let mut timeout = crate::watch::until_outdated(&_snap, now);
                     let claim_timeout = claim_watch.as_ref().and_then(|cw| cw.timeout(now));
                     if let Some(ct) = claim_timeout {
                         timeout = timeout.min(ct);
                     }
-                    let (wake, resync) = w.wait(Some(timeout), |name| {
+                    let (wake, resync) = w.wait(timeout, |name| {
                         name.to_str()
                             .and_then(|n| n.strip_suffix(".md"))
                             .is_some_and(|u| _open_decisions.contains(u))
@@ -175,7 +195,7 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
                                 watcher = crate::watch::DirWatch::open(
                                     cached.data_dir.as_deref(),
                                     cached.notes_dir.as_deref(),
-                                    claims_dir.as_deref(),
+                                    &claims_dirs,
                                     true,
                                 );
                             }
@@ -183,9 +203,7 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
                         }
                         crate::watch::Wake::Timeout => {
                             let now = clock::now();
-                            let day_rolled = Zone::Local.day(now) != snap_day
-                                || _next_wait.is_some_and(|w| now >= w);
-                            if day_rolled {
+                            if _snap.outdated(now) {
                                 break;
                             }
                             if let Some(cw) = claim_watch.as_mut()
@@ -209,7 +227,7 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
             cached.data_dir.clone().into_iter().collect()
         };
         if !demo {
-            dirs.push(waybill_core::claim::dir());
+            dirs.extend(waybill_core::claim::dirs());
         }
         let seen = signature(&dirs);
         for _ in 0..30 {
@@ -250,15 +268,88 @@ fn send(socket: &std::path::Path, line: &str) -> std::io::Result<()> {
     writeln!(s, "{line}")
 }
 
-/// Asks the drawer to open at the bar icon under the pointer, starting the
-/// drawer first if it is not running.
+/// What to ask of the drawer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    Toggle,
+    Show,
+    Hide,
+}
+
+/// Where Waybar has the lamp, from its own config, for the compositors that
+/// cannot say. Gantry's place comes from bar-anchor.
 #[cfg(target_os = "linux")]
-pub fn toggle() -> anyhow::Result<()> {
+fn hint() -> bar_anchor::BarHint {
+    if bar_anchor::gantry::running() {
+        return bar_anchor::BarHint::default();
+    }
+    waybill_core::doctor::waybar_config()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|text| waybar_hint(&text))
+        .unwrap_or_default()
+}
+
+/// The hint in a Waybar config. It is JSON with comments, which a scan for
+/// the few keys that matter does not need to parse.
+#[cfg(target_os = "linux")]
+fn waybar_hint(text: &str) -> bar_anchor::BarHint {
+    use bar_anchor::Edge;
+    let text: String = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let after = |key: &str| -> Option<&str> {
+        let at = text.find(&format!("\"{key}\""))? + key.len() + 2;
+        Some(text[at..].trim_start().strip_prefix(':')?.trim_start())
+    };
+    let listed = |key: &str| {
+        after(key)
+            .and_then(|v| v.split_once(']'))
+            .is_some_and(|(list, _)| list.contains("\"custom/waybill\""))
+    };
+    let edge = match after("position").and_then(|v| v.strip_prefix('"')) {
+        Some(v) if v.starts_with("bottom") => Edge::Bottom,
+        Some(v) if v.starts_with("left") => Edge::Left,
+        Some(v) if v.starts_with("right") => Edge::Right,
+        // Waybar's own default.
+        _ => Edge::Top,
+    };
+    let size = after("height").and_then(|v| {
+        let n: String = v.chars().take_while(char::is_ascii_digit).collect();
+        n.parse().ok()
+    });
+    let along = [
+        ("modules-left", 0.0),
+        ("modules-center", 0.5),
+        ("modules-right", 1.0),
+    ]
+    .into_iter()
+    .find(|(key, _)| listed(key))
+    .map(|(_, along)| along);
+    bar_anchor::BarHint {
+        edge: Some(edge),
+        size,
+        along,
+    }
+}
+
+/// Asks the drawer to open at the bar icon under the pointer (or `center`ed
+/// on the monitor), or to close. It is started first when it is not running,
+/// unless it was only to close.
+#[cfg(target_os = "linux")]
+pub fn drawer(ask: Ask, center: bool) -> anyhow::Result<()> {
     use anyhow::Context;
-    // Ask the compositor first: the pointer is still on the icon.
-    let anchor = bar_anchor::anchor("waybar", bar_anchor::BarHint::default(), false);
-    let line = serde_json::json!({ "toggle": anchor }).to_string();
     let socket = waybill_core::paths::runtime_dir().join("drawer.sock");
+    if ask == Ask::Hide {
+        // No drawer running is a closed one.
+        let _ = send(&socket, &serde_json::json!({ "hide": true }).to_string());
+        return Ok(());
+    }
+    // Ask the compositor first: the pointer is still on the icon.
+    let anchor = bar_anchor::anchor("waybar", hint(), center);
+    let key = if ask == Ask::Show { "show" } else { "toggle" };
+    let line = serde_json::json!({ key: anchor }).to_string();
     if send(&socket, &line).is_ok() {
         return Ok(());
     }
@@ -286,13 +377,35 @@ pub fn toggle() -> anyhow::Result<()> {
 /// The drawer is a GTK layer-shell surface over waybar, a Linux desktop
 /// piece; the board is not built here.
 #[cfg(not(target_os = "linux"))]
-pub fn toggle() -> anyhow::Result<()> {
+pub fn drawer(_ask: Ask, _center: bool) -> anyhow::Result<()> {
     anyhow::bail!("the drawer is a Linux (layer-shell) piece and is not on this platform yet")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn where_waybar_has_the_lamp() {
+        use bar_anchor::Edge;
+        let h = waybar_hint(
+            r#"{
+              // "position": "left",
+              "position": "bottom", "height": 34,
+              "modules-left": ["niri/workspaces"],
+              "modules-center": [ "clock", "custom/waybill" ],
+              "modules-right": ["tray"]
+            }"#,
+        );
+        assert_eq!(
+            (h.edge, h.size, h.along),
+            (Some(Edge::Bottom), Some(34.0), Some(0.5))
+        );
+        // A lamp in a group is not placed; the edge still is.
+        let h = waybar_hint(r#"{ "modules-right": ["group/lamps"] }"#);
+        assert_eq!((h.edge, h.along), (Some(Edge::Top), None));
+    }
 
     #[test]
     fn a_reader_does_not_look_like_a_change() {

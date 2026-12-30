@@ -72,7 +72,11 @@ Looking:
 
 The bar:
   waybill bar                           The waybar module (prints a line per change)
-  waybill toggle                        Open or close the Desk drawer
+  waybill toggle [--center]             Open or close the Desk drawer; --center
+                                        opens it mid-screen, for a key binding
+  waybill show [--center]               Open the drawer (with an ID, show prints
+                                        that task instead)
+  waybill hide                          Close it
 
 The phone:
   waybill serve [--listen ADDR]         Serve the list to the phone app (serve.* in
@@ -95,7 +99,7 @@ const COMMANDS: &[(&str, &[&str], &[&str])] = &[
     ("done", &[], &["--json"]),
     ("drop", &["--dup-of"], &["--wont", "--invalid", "--json"]),
     ("stop", &[], &["--json"]),
-    ("show", &[], &["--json"]),
+    ("show", &[], &["--center", "--json"]),
     ("find", &["--project"], &["--all", "--json"]),
     (
         "add",
@@ -147,7 +151,8 @@ const COMMANDS: &[(&str, &[&str], &[&str])] = &[
     ("whoami", &[], &["--json"]),
     ("doctor", &[], &["--json"]),
     ("bar", &[], &["--demo"]),
-    ("toggle", &[], &[]),
+    ("toggle", &[], &["--center"]),
+    ("hide", &[], &[]),
     ("serve", &["--listen"], &["--demo"]),
     ("pair", &["--url"], &["--new"]),
 ];
@@ -434,6 +439,9 @@ fn run() -> anyhow::Result<()> {
                 show_brief(&b);
             })
         }
+        // As the sibling apps' `show`: the drawer.
+        "show" if a.words.is_empty() && !json => bar::drawer(bar::Ask::Show, a.has("--center")),
+        "show" if a.has("--center") => bail!("--center places the drawer; a task has no place"),
         "show" => {
             let (id, _) = a.id_and_text("show")?;
             let desk = desk();
@@ -907,7 +915,8 @@ fn run() -> anyhow::Result<()> {
         "bar" => bar::run(demo),
         "serve" => serve::run(demo, a.one("--listen")),
         "pair" => serve::pair(a.has("--new"), a.one("--url")),
-        "toggle" => bar::toggle(),
+        "toggle" => bar::drawer(bar::Ask::Toggle, a.has("--center")),
+        "hide" => bar::drawer(bar::Ask::Hide, false),
         other => bail!("unknown command {other:?}; try waybill --help"),
     }
 }
@@ -935,15 +944,11 @@ fn doctor() -> Vec<waybill_core::doctor::Check> {
 #[cfg(target_os = "linux")]
 fn desktop() -> Vec<waybill_core::doctor::Check> {
     use waybill_core::doctor::{self, Check};
-    let mut checks = doctor::waybar();
+    let mut checks = doctor::bar();
     checks.push(match bar_anchor::compositor() {
-        Some(wm @ ("Hyprland" | "sway")) => Check::ok(
-            "compositor",
-            format!("{wm}: the drawer opens at the clicked icon and the board comes forward"),
-        ),
         Some(wm) => Check::ok(
             "compositor",
-            format!("{wm}: the drawer opens at the clicked icon; the board asks for attention"),
+            format!("{wm}: the drawer opens at the clicked icon and the board comes forward"),
         ),
         None => Check::info(
             "compositor",

@@ -11,6 +11,8 @@ use std::time::SystemTime;
 use waybill_core::claim::{self, Claim};
 #[cfg(target_os = "linux")]
 use waybill_core::clock;
+#[cfg(target_os = "linux")]
+use waybill_core::model::Snapshot;
 
 /// Metadata stamp of `config.toml` to detect edits without reparsing it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,16 +85,31 @@ impl ClaimWatch {
     }
 }
 
+/// The longest single wait. The timers here stand still while the machine
+/// sleeps, so what falls due by the clock is looked at against the clock at
+/// least this often.
+#[cfg(target_os = "linux")]
+const NAP: Duration = Duration::from_secs(60);
+
 /// Seconds until the next UTC hour boundary (at least 1).
 #[cfg(target_os = "linux")]
 pub fn until_next_hour(now: i64) -> Duration {
     Duration::from_secs((clock::HOUR - now.rem_euclid(clock::HOUR)).max(1) as u64)
 }
 
-/// Seconds until the next local midnight (at least 1).
+/// How long until a reading of the list goes out of date by the clock alone
+/// (see `Snapshot::outdated`), at least a second.
 #[cfg(target_os = "linux")]
-pub fn until_next_midnight(now: i64, zone: clock::Zone) -> Duration {
-    Duration::from_secs((zone.day_start(zone.day(now) + 1) - now).max(1) as u64)
+pub fn until_outdated(snap: &Snapshot, now: i64) -> Duration {
+    let day = (now + snap.offset).div_euclid(clock::DAY) + 1;
+    let mut at = day * clock::DAY - snap.offset;
+    if let Some(due) = snap.next_due {
+        at = at.min(due);
+    }
+    if snap.error.is_some() {
+        at = at.min(snap.now + Snapshot::RETRY);
+    }
+    Duration::from_secs((at - now).max(1) as u64)
 }
 
 #[cfg(target_os = "linux")]
@@ -126,7 +143,7 @@ impl DirWatch {
     pub fn open(
         data_dir: Option<&Path>,
         notes_dir: Option<&Path>,
-        claims_dir: Option<&Path>,
+        claims_dirs: &[PathBuf],
         watch_stdout: bool,
     ) -> Option<DirWatch> {
         use std::os::fd::FromRawFd;
@@ -148,7 +165,7 @@ impl DirWatch {
         if let Some(d) = notes_dir {
             w.add_dir_or_parent(d, WatchKind::Notes);
         }
-        if let Some(d) = claims_dir {
+        for d in claims_dirs {
             w.add_dir_or_parent(d, WatchKind::Claims);
         }
         w.add_config();
@@ -217,6 +234,10 @@ impl DirWatch {
             }
         };
         add(&cfg);
+        // The suite's theme: `serve` sends its colors to the phone.
+        if let Some(theme) = bar_anchor::palette::theme_json_path() {
+            add(&theme);
+        }
         if let Ok(target) = std::fs::canonicalize(&cfg)
             && target != cfg
         {
@@ -240,17 +261,18 @@ impl DirWatch {
         }
     }
 
-    /// Waits for a relevant filesystem event, `timeout`, or stdout hangup
-    /// (when `watch_stdout` is enabled). Returns `(wake, needs_resync)`.
+    /// Waits for a relevant filesystem event, `timeout` (or `NAP`, when that
+    /// is shorter), or stdout hangup (when `watch_stdout` is enabled).
+    /// Returns `(wake, needs_resync)`.
     pub fn wait(
         &self,
-        timeout: Option<Duration>,
+        timeout: Duration,
         note_filter: impl Fn(&std::ffi::OsStr) -> bool,
     ) -> (Wake, bool) {
         use std::os::fd::AsRawFd;
         use std::time::Instant;
 
-        let deadline = timeout.map(|d| Instant::now() + d);
+        let deadline = Instant::now() + timeout.min(NAP);
         let mut fds = Vec::with_capacity(2);
         fds.push(libc::pollfd {
             fd: self.fd.as_raw_fd(),
@@ -266,16 +288,11 @@ impl DirWatch {
         }
         let mut resync = false;
         loop {
-            let ms = match deadline {
-                None => -1,
-                Some(dl) => {
-                    let left = dl.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        return (Wake::Timeout, resync);
-                    }
-                    left.as_millis().clamp(1, i32::MAX as u128) as libc::c_int
-                }
-            };
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return (Wake::Timeout, resync);
+            }
+            let ms = left.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
             for p in &mut fds {
                 p.revents = 0;
             }
