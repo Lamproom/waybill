@@ -1137,5 +1137,17 @@ fn a_list_that_has_gone_is_not_an_empty_one() {
     assert!(!data.exists(), "looking made one");
     std::fs::rename(dir.join("elsewhere"), &data).unwrap();
     assert_eq!(desk.snapshot_light(now).unwrap().cards.len(), 1);
+
+    // Moved for good, once the taskrc says where: a screen that runs for
+    // days follows it, or its notes go to the old folder.
+    let mut at = waybill_core::load::Folders::find(&desk.cfg);
+    assert_eq!(at.data.as_ref(), Some(&data));
+    assert!(!at.follow(&desk.cfg));
+    let new = dir.join("elsewhere");
+    let rc = std::fs::read_to_string(dir.join("taskrc")).unwrap();
+    let named = |d: &Path| format!("data.location={}", d.display());
+    std::fs::write(dir.join("taskrc"), rc.replace(&named(&data), &named(&new))).unwrap();
+    assert!(at.follow(&desk.cfg));
+    assert_eq!(at.data.as_ref(), Some(&new));
     let _ = std::fs::remove_dir_all(&dir);
 }

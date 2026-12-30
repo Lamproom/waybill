@@ -19,6 +19,7 @@ use std::time::Duration;
 use waybill_core::agent::Desk;
 use waybill_core::clock::{self, Zone};
 use waybill_core::config::Config;
+use waybill_core::load::Folders;
 use waybill_core::model::Snapshot;
 
 /// Waybill's own rules, over the drawers' shared look.
@@ -191,26 +192,27 @@ enum Source {
     File(PathBuf),
 }
 
-/// Where the live list is right now: the config, the database's folder and
-/// the notes beside it.
+/// Where the live list is right now.
 #[derive(PartialEq)]
 struct Place {
     cfg: Config,
-    data: Option<PathBuf>,
-    notes: Option<PathBuf>,
+    at: Folders,
 }
 
 impl Place {
-    /// `last`'s folder is kept while the config is the same, so only a
-    /// folder nobody has found yet is asked for again.
+    /// What `last` found is kept while the config is the same and the list
+    /// has not moved.
     fn find(last: Option<&Place>) -> Place {
         let (cfg, _) = Config::load();
-        let data = last
-            .filter(|l| l.cfg == cfg)
-            .and_then(|l| l.data.clone())
-            .or_else(|| waybill_core::load::data_dir(&cfg));
-        let notes = waybill_core::load::notes_dir_from(&cfg, data.as_deref());
-        Place { cfg, data, notes }
+        let at = match last.filter(|l| l.cfg == cfg) {
+            Some(l) => {
+                let mut at = l.at.clone();
+                at.follow(&cfg);
+                at
+            }
+            None => Folders::find(&cfg),
+        };
+        Place { cfg, at }
     }
 
     /// Where actions are written. A config that will not load names no list
@@ -219,14 +221,14 @@ impl Place {
         self.cfg.broken.is_none().then(|| {
             Arc::new(Desk {
                 cfg: self.cfg.clone(),
-                notes: self.notes.clone(),
+                notes: self.at.notes.clone(),
                 zone: Zone::Local,
             })
         })
     }
 
     fn folders(&self) -> Vec<PathBuf> {
-        self.data.iter().chain(&self.notes).cloned().collect()
+        self.at.data.iter().chain(&self.at.notes).cloned().collect()
     }
 }
 
@@ -257,7 +259,7 @@ fn loader(
                 }
                 let snap = waybill_core::load::snapshot(
                     &found.cfg,
-                    found.notes.as_deref(),
+                    found.at.notes.as_deref(),
                     now,
                     Zone::Local,
                 );
@@ -542,7 +544,8 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
         }
         let tx = tx.clone();
         let on_change = on_change.clone();
-        let watched = [waybill_core::paths::config_file()]
+        let taskrc = waybill_core::load::taskrc(&Config::load().0);
+        let watched = [waybill_core::paths::config_file(), taskrc]
             .into_iter()
             .chain(bar_anchor::palette::theme_json_path())
             .chain(bar_anchor::config::config_path());

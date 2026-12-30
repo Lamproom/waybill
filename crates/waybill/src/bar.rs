@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 use waybill_core::clock::{self, Zone};
 use waybill_core::config::Config;
+use waybill_core::load::Folders;
 
 /// What the task database and the claims look like on disk right now. A
 /// change in any of it means the list may have changed.
@@ -34,33 +35,31 @@ pub(crate) fn signature(dirs: &[PathBuf]) -> Vec<(PathBuf, Option<SystemTime>, u
 struct Cached {
     cfg: Config,
     stamp: crate::watch::ConfigStamp,
-    data_dir: Option<PathBuf>,
-    notes_dir: Option<PathBuf>,
+    at: Folders,
 }
 
 impl Cached {
     fn load() -> Cached {
         let stamp = crate::watch::config_stamp();
         let (cfg, _) = Config::load();
-        let data_dir = waybill_core::load::data_dir(&cfg);
-        let notes_dir = waybill_core::load::notes_dir_from(&cfg, data_dir.as_deref());
-        Cached {
-            cfg,
-            stamp,
-            data_dir,
-            notes_dir,
-        }
+        let at = Folders::find(&cfg);
+        Cached { cfg, stamp, at }
     }
 
-    /// Asks Taskwarrior for its folder again when it could not say before:
-    /// without it nothing tells a write to the list.
-    fn find_folders(&mut self) -> bool {
-        if self.data_dir.is_some() || self.cfg.broken.is_some() {
-            return false;
-        }
-        self.data_dir = waybill_core::load::data_dir(&self.cfg);
-        self.notes_dir = waybill_core::load::notes_dir_from(&self.cfg, self.data_dir.as_deref());
-        self.data_dir.is_some()
+    #[cfg(target_os = "linux")]
+    fn watch(&self, demo: bool) -> Option<crate::watch::DirWatch> {
+        let claims = match demo {
+            true => vec![],
+            false => waybill_core::claim::dirs().to_vec(),
+        };
+        let taskrc = (!demo).then(|| waybill_core::load::taskrc(&self.cfg));
+        crate::watch::DirWatch::open(
+            self.at.data.as_deref(),
+            self.at.notes.as_deref(),
+            &claims,
+            taskrc.as_deref(),
+            true,
+        )
     }
 
     fn reload_if_changed(&mut self) -> bool {
@@ -68,13 +67,9 @@ impl Cached {
         if stamp == self.stamp {
             return false;
         }
-        let (cfg, _) = Config::load();
-        let data_dir = waybill_core::load::data_dir(&cfg);
-        let notes_dir = waybill_core::load::notes_dir_from(&cfg, data_dir.as_deref());
-        self.cfg = cfg;
+        self.cfg = Config::load().0;
         self.stamp = stamp;
-        self.data_dir = data_dir;
-        self.notes_dir = notes_dir;
+        self.at = Folders::find(&self.cfg);
         true
     }
 }
@@ -88,38 +83,22 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
         Cached {
             cfg,
             stamp,
-            data_dir: None,
-            notes_dir: None,
+            at: Folders::default(),
         }
     } else {
         Cached::load()
     };
     let mut last = String::new();
     #[cfg(target_os = "linux")]
-    let claims_dirs = match demo {
-        true => vec![],
-        false => waybill_core::claim::dirs().to_vec(),
-    };
-    #[cfg(target_os = "linux")]
-    let mut watcher = crate::watch::DirWatch::open(
-        cached.data_dir.as_deref(),
-        cached.notes_dir.as_deref(),
-        &claims_dirs,
-        true,
-    );
+    let mut watcher = cached.watch(demo);
     // The last read failed: the folder it looked in may come back as another
     // one (a disk mounted over it), which nothing watches yet.
     let mut failed = false;
     loop {
-        if !demo && (cached.find_folders() || failed) {
+        if !demo && (cached.at.follow(&cached.cfg) || failed) {
             #[cfg(target_os = "linux")]
             {
-                watcher = crate::watch::DirWatch::open(
-                    cached.data_dir.as_deref(),
-                    cached.notes_dir.as_deref(),
-                    &claims_dirs,
-                    true,
-                );
+                watcher = cached.watch(demo);
             }
         }
         let now = clock::now();
@@ -129,7 +108,7 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
             } else {
                 waybill_core::load::bar_snapshot(
                     &cached.cfg,
-                    cached.notes_dir.as_deref(),
+                    cached.at.notes.as_deref(),
                     now,
                     Zone::Local,
                 )
@@ -196,12 +175,7 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
                                 cached.reload_if_changed()
                             };
                             if resync || cfg_changed {
-                                watcher = crate::watch::DirWatch::open(
-                                    cached.data_dir.as_deref(),
-                                    cached.notes_dir.as_deref(),
-                                    &claims_dirs,
-                                    true,
-                                );
+                                watcher = cached.watch(demo);
                             }
                             break;
                         }
@@ -228,7 +202,7 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
         let mut dirs: Vec<PathBuf> = if demo {
             Vec::new()
         } else {
-            cached.data_dir.clone().into_iter().collect()
+            cached.at.data.clone().into_iter().collect()
         };
         if !demo {
             dirs.extend(waybill_core::claim::dirs());

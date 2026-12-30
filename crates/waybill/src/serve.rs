@@ -19,6 +19,7 @@ use waybill_core::act::NewTask;
 use waybill_core::agent::Desk;
 use waybill_core::clock::{self, Zone};
 use waybill_core::config::Config;
+use waybill_core::load::Folders;
 use waybill_core::model::{Card, Snapshot};
 use waybill_core::say::{self, Action, Command};
 use waybill_core::theme::Palette;
@@ -171,8 +172,7 @@ impl Body {
 struct CachedConfig {
     cfg: Config,
     stamp: crate::watch::ConfigStamp,
-    data_dir: Option<PathBuf>,
-    notes_dir: Option<PathBuf>,
+    at: Folders,
 }
 
 struct Answered {
@@ -207,50 +207,25 @@ struct Server {
 }
 
 impl Server {
-    fn config(&self) -> (Config, Option<PathBuf>, Option<PathBuf>) {
+    fn config(&self) -> (Config, Folders) {
         let stamp = crate::watch::config_stamp();
         let mut last = self.config.lock().unwrap_or_else(|e| e.into_inner());
-        if stamp == last.stamp {
-            // Taskwarrior could not say where the list is; ask again.
-            if last.data_dir.is_none() && !self.demo {
-                last.data_dir = waybill_core::load::data_dir(&last.cfg);
-                last.notes_dir =
-                    waybill_core::load::notes_dir_from(&last.cfg, last.data_dir.as_deref());
+        if stamp != last.stamp {
+            last.stamp = stamp;
+            match Config::load() {
+                (cfg, None) => {
+                    if !self.demo {
+                        last.at = Folders::find(&cfg);
+                    }
+                    last.cfg = cfg;
+                }
+                (_, Some(p)) => eprintln!("waybill serve: kept the config it had: {p}"),
             }
-            return (
-                last.cfg.clone(),
-                last.data_dir.clone(),
-                last.notes_dir.clone(),
-            );
+        } else if !self.demo {
+            let CachedConfig { cfg, at, .. } = &mut *last;
+            at.follow(cfg);
         }
-        let (cfg, problem) = Config::load();
-        match problem {
-            None => {
-                let data_dir = if self.demo {
-                    None
-                } else {
-                    waybill_core::load::data_dir(&cfg)
-                };
-                let notes_dir = if self.demo {
-                    None
-                } else {
-                    waybill_core::load::notes_dir_from(&cfg, data_dir.as_deref())
-                };
-                last.cfg = cfg;
-                last.stamp = stamp;
-                last.data_dir = data_dir;
-                last.notes_dir = notes_dir;
-            }
-            Some(p) => {
-                last.stamp = stamp;
-                eprintln!("waybill serve: kept the config it had: {p}");
-            }
-        }
-        (
-            last.cfg.clone(),
-            last.data_dir.clone(),
-            last.notes_dir.clone(),
-        )
+        (last.cfg.clone(), last.at.clone())
     }
 
     /// Runs `act` once for each request id. Releases the lock while `act`
@@ -322,7 +297,7 @@ impl Server {
         }
         let dir = {
             let cached = self.config.lock().unwrap_or_else(|e| e.into_inner());
-            cached.notes_dir.clone()?
+            cached.at.notes.clone()?
         };
         waybill_core::act::read_note(&dir, &c.uuid)
     }
@@ -331,7 +306,7 @@ impl Server {
     /// waiting.
     fn refresh(&self) -> anyhow::Result<()> {
         let _one = self.reading.lock().unwrap_or_else(|e| e.into_inner());
-        let (cfg, _data, notes) = self.config();
+        let (cfg, Folders { notes, .. }) = self.config();
         let now = clock::now();
         let hour = now.div_euclid(clock::HOUR);
         let snap = if self.demo {
@@ -413,7 +388,7 @@ impl Server {
         if self.demo {
             bail!("The demo list cannot be changed.");
         }
-        let (cfg, _data, notes) = self.config();
+        let (cfg, Folders { notes, .. }) = self.config();
         Ok(Desk {
             cfg,
             notes,
@@ -908,31 +883,33 @@ fn ignore_sigpipe() {
 #[cfg(target_os = "linux")]
 struct Watch {
     dirs: Option<crate::watch::DirWatch>,
-    data: Option<PathBuf>,
-    notes: Option<PathBuf>,
+    at: Folders,
 }
 
 #[cfg(target_os = "linux")]
 impl Watch {
     fn open(server: &Server) -> Watch {
-        let (_, data, notes) = server.config();
+        let (cfg, at) = server.config();
         let claims = match server.demo {
             true => vec![],
             false => waybill_core::claim::dirs().to_vec(),
         };
-        Watch {
-            dirs: crate::watch::DirWatch::open(data.as_deref(), notes.as_deref(), &claims, false),
-            data,
-            notes,
-        }
+        let taskrc = (!server.demo).then(|| waybill_core::load::taskrc(&cfg));
+        let dirs = crate::watch::DirWatch::open(
+            at.data.as_deref(),
+            at.notes.as_deref(),
+            &claims,
+            taskrc.as_deref(),
+            false,
+        );
+        Watch { dirs, at }
     }
 
     /// Opens it again when it is `stale` or the list is in another folder
     /// now: a config can name a new one, and Taskwarrior may only now be
     /// able to say where it is.
     fn follow(&mut self, server: &Server, stale: bool) {
-        let (_, data, notes) = server.config();
-        if stale || data != self.data || notes != self.notes {
+        if stale || server.config().1 != self.at {
             *self = Watch::open(server);
         }
     }
@@ -953,23 +930,16 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
     }
     let mut tls = Tls::open(&cfg)?;
     let listen = listen.unwrap_or(&cfg.serve.listen).to_string();
-    let data_dir = if demo {
-        None
-    } else {
-        waybill_core::load::data_dir(&cfg)
-    };
-    let notes_dir = if demo {
-        None
-    } else {
-        waybill_core::load::notes_dir_from(&cfg, data_dir.as_deref())
+    let at = match demo {
+        true => Folders::default(),
+        false => Folders::find(&cfg),
     };
     let server = Arc::new(Server {
         demo,
         config: Mutex::new(CachedConfig {
             cfg: cfg.clone(),
             stamp,
-            data_dir,
-            notes_dir,
+            at,
         }),
         answered: Mutex::new(Answered {
             in_flight: HashSet::new(),
@@ -1073,9 +1043,9 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
             let dirs = if watcher.demo {
                 Vec::new()
             } else {
-                let (_, data, notes) = watcher.config();
-                let mut dirs: Vec<PathBuf> = data.into_iter().collect();
-                dirs.extend(notes);
+                let (_, at) = watcher.config();
+                let mut dirs: Vec<PathBuf> = at.data.into_iter().collect();
+                dirs.extend(at.notes);
                 dirs.extend(waybill_core::claim::dirs());
                 dirs
             };
@@ -1380,8 +1350,7 @@ mod tests {
             config: Mutex::new(CachedConfig {
                 cfg: Config::default(),
                 stamp: crate::watch::config_stamp(),
-                data_dir: None,
-                notes_dir: None,
+                at: Folders::default(),
             }),
             answered: Mutex::new(Answered {
                 in_flight: HashSet::new(),

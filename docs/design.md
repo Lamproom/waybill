@@ -144,8 +144,9 @@ every time, and an empty journal. Those never count as a change
 (`load::reader_file`, for the board, the bar and `serve` alike), and neither
 does closing any of the database's files, or two readers would wake each
 other forever on an idle list. The files are watched before the first read,
-so a write during it is not missed. When `data.location` or the notes folder
-changes, or a read has failed, the folders are looked up and watched anew. The drawer reads every
+so a write during it is not missed. So is the taskrc, which says where the
+list is (`load::Folders`): when it or the config changes, or a read has
+failed, the folders are looked up and watched anew. The drawer reads every
 minute only while it is open (bar-anchor's `Drawer::every`); closed, it notes
 that the list changed and reads when it next opens.
 

@@ -137,13 +137,15 @@ pub struct DirWatch {
 
 #[cfg(target_os = "linux")]
 impl DirWatch {
-    /// Builds an inotify watcher over the given directories and `config.toml`.
+    /// Builds an inotify watcher over the given directories, `config.toml` and
+    /// the `taskrc` that names the first of them.
     /// Returns `None` when the list's own folders cannot be watched (no
     /// inotify, or no watches left), so callers can fall back to polling.
     pub fn open(
         data_dir: Option<&Path>,
         notes_dir: Option<&Path>,
         claims_dirs: &[PathBuf],
+        taskrc: Option<&Path>,
         watch_stdout: bool,
     ) -> Option<DirWatch> {
         use std::os::fd::FromRawFd;
@@ -172,7 +174,7 @@ impl DirWatch {
         for d in claims_dirs {
             w.add_dir_or_parent(d, WatchKind::Claims);
         }
-        w.add_config();
+        w.add_config(taskrc);
         Some(w)
     }
 
@@ -228,7 +230,7 @@ impl DirWatch {
         false
     }
 
-    fn add_config(&mut self) {
+    fn add_config(&mut self, taskrc: Option<&Path>) {
         let cfg = waybill_core::paths::config_file();
         let mut by_dir: Vec<(PathBuf, Vec<std::ffi::OsString>)> = Vec::new();
         let mut add = |p: &Path| {
@@ -240,15 +242,17 @@ impl DirWatch {
                 None => by_dir.push((dir.to_path_buf(), vec![name.to_owned()])),
             }
         };
-        add(&cfg);
+        for file in [Some(cfg.as_path()), taskrc].into_iter().flatten() {
+            add(file);
+            if let Ok(target) = std::fs::canonicalize(file)
+                && target != file
+            {
+                add(&target);
+            }
+        }
         // The suite's theme: `serve` sends its colors to the phone.
         if let Some(theme) = bar_anchor::palette::theme_json_path() {
             add(&theme);
-        }
-        if let Ok(target) = std::fs::canonicalize(&cfg)
-            && target != cfg
-        {
-            add(&target);
         }
         let mask = libc::IN_MODIFY
             | libc::IN_CLOSE_WRITE
@@ -471,7 +475,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let wal = dir.join("taskchampion.sqlite3-wal");
         std::fs::write(&wal, "frames a writer left").unwrap();
-        let w = DirWatch::open(Some(&dir), None, &[], false).unwrap();
+        let w = DirWatch::open(Some(&dir), None, &[], None, false).unwrap();
         let open = || {
             std::fs::OpenOptions::new()
                 .read(true)

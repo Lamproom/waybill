@@ -9,7 +9,7 @@ use anyhow::{Context, bail};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 fn command_uses_default_taskrc(program: &str, args: &[&str]) -> bool {
     let is_task = Path::new(program)
@@ -411,6 +411,68 @@ pub fn data_dir(cfg: &Config) -> Option<PathBuf> {
         }
         Err(e) => no_list(&e),
     }
+}
+
+/// The file Taskwarrior reads its settings from, `data.location` among them.
+pub fn taskrc(cfg: &Config) -> PathBuf {
+    let named = cfg
+        .task
+        .command
+        .split_whitespace()
+        .filter_map(|w| w.strip_prefix("rc:"))
+        .next_back()
+        .map(String::from)
+        .or_else(|| std::env::var("TASKRC").ok())
+        .filter(|p| !p.is_empty());
+    if let Some(p) = named {
+        return crate::paths::expand(&p);
+    }
+    let home = crate::paths::home().join(".taskrc");
+    if home.exists() {
+        home
+    } else {
+        crate::paths::xdg_config().join("task").join("taskrc")
+    }
+}
+
+/// Where the list is: its folder and the notes beside it. Taskwarrior is
+/// asked once, and again (`follow`) when its settings changed or the folder
+/// has gone, so a screen that runs for days goes where the list goes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Folders {
+    pub data: Option<PathBuf>,
+    pub notes: Option<PathBuf>,
+    settings: Option<(SystemTime, u64)>,
+}
+
+impl Folders {
+    pub fn find(cfg: &Config) -> Folders {
+        // Before Taskwarrior is asked: an edit while it answers counts.
+        let settings = settings(cfg);
+        let data = data_dir(cfg);
+        let notes = notes_dir_from(cfg, data.as_deref());
+        Folders {
+            data,
+            notes,
+            settings,
+        }
+    }
+
+    /// Says whether the list is somewhere else now.
+    pub fn follow(&mut self, cfg: &Config) -> bool {
+        let there = self.data.as_ref().is_some_and(|d| d.is_dir());
+        if cfg.broken.is_some() || (there && self.settings == settings(cfg)) {
+            return false;
+        }
+        let old = std::mem::replace(self, Folders::find(cfg));
+        (old.data, old.notes) != (self.data.clone(), self.notes.clone())
+    }
+}
+
+/// When the taskrc was last changed, and its size.
+fn settings(cfg: &Config) -> Option<(SystemTime, u64)> {
+    let m = std::fs::metadata(taskrc(cfg)).ok()?;
+    Some((m.modified().ok()?, m.len()))
 }
 
 /// A file that reading the list touches: SQLite's shared-memory index, or a
