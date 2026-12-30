@@ -165,7 +165,7 @@ def panel(d: Desk) -> kit.Drawn:
         kit.Label(f"{d.today} finished today, {d.week} this week. {d.added} added.", "small", wrap=True, lines=2,
                   hexpand=True),
     ], 12, ["tile", "drawer-spark"])
-    tail = kit.footer(toast=d.said) if d.said else kit.footer(hints=[("b", "open board"), ("Esc", "close")])
+    tail = kit.footer(toast=d.said) if d.said else kit.footer(hints=[("\u2191\u2193", "pick"), ("Enter", "open"), ("1-3", "settle"), ("Esc", "close")])
     body = [header, headline, kit.VBox(rows, 6), week, tail]
     return kit.Panel(LOOK, "waybill", DRAWER_W, body, spacing=10).draw()
 

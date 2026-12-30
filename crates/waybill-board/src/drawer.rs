@@ -36,6 +36,8 @@ pub struct Drawer {
     headline: gtk::Label,
     scroll: gtk::ScrolledWindow,
     list: gtk::Box,
+    /// The cards showing, top to bottom, for the keys.
+    rows: RefCell<Vec<Row>>,
     spark: Spark,
     today: gtk::Label,
     footer: Footer,
@@ -45,6 +47,16 @@ pub struct Drawer {
     wake: mpsc::Sender<()>,
     dirty: Arc<AtomicBool>,
 }
+
+/// A card in the drawer: its row, and the options its digit keys settle on.
+struct Row {
+    uuid: String,
+    button: gtk::Button,
+    options: Vec<String>,
+}
+
+/// How many of a decision's options the drawer offers.
+const OPTIONS: usize = 3;
 
 /// Opens the board on a card, as its own window.
 fn open_board(uuid: Option<&str>) {
@@ -111,7 +123,6 @@ impl Drawer {
         tile.append(&today);
         panel.append(&tile);
         let footer = Footer::new();
-        footer.set_hints(&[("b", "open board"), ("Esc", "close")]);
         panel.append(footer.widget());
 
         // A screenshot is a plain window the panel is centered in, as tall
@@ -131,6 +142,7 @@ impl Drawer {
             headline,
             scroll,
             list,
+            rows: RefCell::default(),
             spark,
             today,
             footer,
@@ -163,7 +175,9 @@ impl Drawer {
                 d.shelf.close(Close::Asked);
             }
         });
-        // The shared keys: Esc closes; `b` opens the full board.
+        // The shared keys: Esc closes; `b` opens the full board. The arrows
+        // (or j and k) walk the cards, Enter opens the one they are on, and
+        // a digit settles it.
         let w = Rc::downgrade(&d);
         keys::attach(d.shelf.window(), move |press| {
             let Some(d) = w.upgrade() else {
@@ -173,14 +187,70 @@ impl Drawer {
                 d.shelf.close(Close::Escape);
                 return glib::Propagation::Stop;
             }
-            if !press.in_entry && press.fresh && press.key.to_unicode() == Some('b') {
+            use gtk::gdk::Key;
+            let step = match press.key {
+                Key::Down | Key::KP_Down | Key::j => Some(1),
+                Key::Up | Key::KP_Up | Key::k => Some(-1),
+                _ => None,
+            };
+            if let Some(step) = step {
+                d.step(step);
+                return glib::Propagation::Stop;
+            }
+            let ch = press.key.to_unicode().filter(|_| press.fresh);
+            if ch == Some('b') {
                 open_board(None);
                 d.shelf.close(Close::Asked);
+                return glib::Propagation::Stop;
+            }
+            if let Some(n) = ch.and_then(|c| c.to_digit(10))
+                && d.settle(n as usize)
+            {
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
         });
         d
+    }
+
+    pub fn set_desk(&self, desk: Option<Arc<waybill_core::agent::Desk>>) {
+        self.world.desk.replace(desk);
+    }
+
+    /// The row the keyboard is on.
+    fn on_row(&self) -> Option<usize> {
+        self.rows.borrow().iter().position(|r| r.button.has_focus())
+    }
+
+    /// Moves the keyboard to the next row, or the one before.
+    fn step(&self, by: isize) {
+        let rows = self.rows.borrow();
+        let Some(last) = rows.len().checked_sub(1) else {
+            return;
+        };
+        let to = match self.on_row() {
+            Some(i) => i.saturating_add_signed(by).min(last),
+            None if by > 0 => 0,
+            None => last,
+        };
+        rows[to].button.grab_focus();
+        // GTK draws the focus ring only once a key has moved it.
+        self.window().set_focus_visible(true);
+    }
+
+    /// Settles the decision the keyboard is on with its option `n`, counted
+    /// from 1. Never one it is not on: a stray digit writes nothing.
+    fn settle(&self, n: usize) -> bool {
+        let Some(at) = self.on_row() else {
+            return false;
+        };
+        let rows = self.rows.borrow();
+        let Some(choice) = n.checked_sub(1).and_then(|i| rows[at].options.get(i)) else {
+            return false;
+        };
+        let rule = Action::Rule(rows[at].uuid.clone(), choice.clone());
+        let _ = self.tx.send_blocking(Msg::Do(rule));
+        true
     }
 
     pub fn window(&self) -> &gtk::ApplicationWindow {
@@ -203,7 +273,7 @@ impl Drawer {
     pub fn handle(self: &Rc<Self>, msg: Msg) {
         match msg {
             Msg::Snapshot(s) => {
-                let s = ui::after_read(&self.snap.borrow(), *s);
+                let s = Snapshot::after(&self.snap.borrow(), *s);
                 *self.snap.borrow_mut() = Rc::new(s);
                 if self.shelf.is_open() {
                     self.render();
@@ -227,6 +297,11 @@ impl Drawer {
                     }
                     ToggleAction::Open | ToggleAction::Switch => self.show(anchor),
                     ToggleAction::Ignore => {}
+                }
+            }
+            Msg::Show(anchor) => {
+                if !self.shelf.is_open() {
+                    self.show(anchor);
                 }
             }
             Msg::Open(uuid) => {
@@ -254,12 +329,12 @@ impl Drawer {
             Msg::OtherDrawerOpened => {
                 self.shelf.close(Close::OtherDrawer);
             }
-            Msg::Reopen | Msg::New(_) | Msg::Present(_) | Msg::Said(_) => {}
+            Msg::Reopen | Msg::Place(..) | Msg::New(_) | Msg::Present(_) | Msg::Said(_) => {}
         }
     }
 
     fn act(&self, action: Action) {
-        let Some(desk) = self.world.desk.clone() else {
+        let Some(desk) = self.world.desk() else {
             let why = "This list is read-only here; nothing was written.";
             self.footer.toast(why, Tone::Error, Tone::Error.lasts());
             return;
@@ -273,6 +348,15 @@ impl Drawer {
 
     fn render(&self) {
         let s = self.snap.borrow().clone();
+        if s.now == 0 {
+            // Nothing has been read yet: an empty list would look calm.
+            self.header.set_tone(Status::Idle, "");
+            self.header.set_sub("");
+            self.headline.set_label("Reading the list…");
+            self.today.set_label("");
+            self.footer.set_hints(&[("Esc", "close")]);
+            return;
+        }
         let pal = theme::current();
         let p = &s.pulse;
         let lamp = waybill_core::lamp::lamp(&s);
@@ -304,6 +388,8 @@ impl Drawer {
         }
         self.headline.set_markup(&text);
 
+        let on = self.on_row().map(|i| self.rows.borrow()[i].uuid.clone());
+        self.rows.borrow_mut().clear();
         ui::clear(&self.list);
         let drawer = plan::drawer(&s);
         // Alarms first: something broke, and it is not on the user's lane.
@@ -324,7 +410,7 @@ impl Drawer {
                     .append(&ui::wrapped(&w, &["small", "why", "drawer-why"], 2));
             }
             if !options.is_empty() {
-                let shown: Vec<&String> = options.iter().take(3).collect();
+                let shown: Vec<&String> = options.iter().take(OPTIONS).collect();
                 let fits_row = shown.len() <= 2 && shown.iter().all(|o| o.chars().count() <= 22);
                 let strip = if fits_row { hbox(6) } else { vbox(5) };
                 strip.add_css_class("options");
@@ -367,6 +453,20 @@ impl Drawer {
                 &format!("and {} more on the board", drawer.more),
                 &["dim", "small"],
             ));
+        }
+
+        let rows = self.rows.borrow();
+        let mut hints = vec![("Esc", "close")];
+        if rows.iter().any(|r| !r.options.is_empty()) {
+            hints.insert(0, ("1-3", "settle"));
+        }
+        if !rows.is_empty() {
+            hints.splice(0..0, [("\u{2191}\u{2193}", "pick"), ("Enter", "open")]);
+        }
+        self.footer.set_hints(&hints);
+        // Read again under the keyboard, it stays on the card it was on.
+        if let Some(r) = rows.iter().find(|r| Some(&r.uuid) == on.as_ref()) {
+            r.button.grab_focus();
         }
 
         let n = p.days.len();
@@ -442,6 +542,14 @@ impl Drawer {
         b.connect_clicked(move |_| {
             let _ = tx.send_blocking(Msg::Open(uuid.clone()));
         });
+        self.rows.borrow_mut().push(Row {
+            uuid: c.uuid.clone(),
+            button: b.clone(),
+            options: match c.decision {
+                true => c.options.iter().take(OPTIONS).cloned().collect(),
+                false => vec![],
+            },
+        });
         b
     }
 
@@ -451,11 +559,11 @@ impl Drawer {
             let was_dirty = self.dirty.swap(false, Ordering::AcqRel);
             let snap = self.snap.borrow();
             let now = clock::now();
+            // Before the first reading arrives, it is already on its way.
             let needs_read = was_dirty
-                || snap.now == 0
-                || snap.error.is_some()
-                || clock::Zone::Local.day(now) != clock::Zone::Local.day(snap.now)
-                || (self.world.desk.is_some()
+                || snap.now != 0 && (snap.error.is_some() || snap.outdated(now))
+                || (snap.now != 0
+                    && self.world.live
                     && waybill_core::claim::any_changed(
                         &snap,
                         &waybill_core::claim::list(),
