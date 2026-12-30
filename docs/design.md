@@ -957,8 +957,9 @@ the old phone.
 `waybill --help` lists every command. Those that work a task or look at the
 list take `--json`; `snapshot`, `lanes`, `glance`, `go`, `bar` and `serve`
 also take `--demo`. Each command lists what it takes (`COMMANDS` in
-`main.rs`) and refuses any other flag before it touches the list; `--help`
-anywhere only prints the help. A value may be written `--project=P`, and text
+`main.rs`) and refuses any other flag, a word it has no use for (`next beta`)
+or a flag given twice before it touches the list; only `--tag`, `--untag`,
+`--option` and `--after` repeat. `--help` anywhere only prints the help. A value may be written `--project=P`, and text
 that starts with `--` goes after a bare `--`. A failed command prints one
 line to stderr and exits 1.
 

@@ -8,8 +8,8 @@ use std::process::{Command, Output};
 struct List(PathBuf);
 
 impl List {
-    /// `None` without Taskwarrior 3. CI has it everywhere but on Windows, so
-    /// a skip there is a failure.
+    /// `None` without Taskwarrior 3. The builder image the pre-push checks
+    /// run in has it, so a skip there is a failure.
     fn new(name: &str) -> Option<List> {
         let three = Command::new("task")
             .arg("--version")
@@ -17,8 +17,8 @@ impl List {
             .is_ok_and(|o| o.stdout.starts_with(b"3"));
         if !three {
             assert!(
-                cfg!(windows) || std::env::var_os("CI").is_none(),
-                "CI needs Taskwarrior 3 for this test"
+                cfg!(windows) || std::env::var_os("LAMPROOM_BUILDER").is_none(),
+                "the builder image needs Taskwarrior 3 for this test"
             );
             eprintln!("skipped: no Taskwarrior 3");
             return None;
@@ -53,15 +53,18 @@ impl List {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_waybill"))
-            .args(args)
+        self.command(args).output().unwrap()
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_waybill"));
+        c.args(args)
             .env("WAYBILL_CONFIG_DIR", self.path("config"))
             .env("WAYBILL_RUNTIME_DIR", self.path("run"))
             // Where a config that does not load would otherwise look.
             .env("HOME", &self.0)
-            .env("TASKRC", self.path("taskrc"))
-            .output()
-            .unwrap()
+            .env("TASKRC", self.path("taskrc"));
+        c
     }
 
     fn ok(&self, args: &[&str]) -> String {
@@ -295,4 +298,89 @@ fn the_protocol_from_the_command_line() {
     assert!(list.run(&["lint"]).status.success());
     assert!(!list.run(&["lint", "--strict"]).status.success());
     assert!(Path::new(&list.path("run/write.lock")).exists());
+}
+
+/// Makes a claim's process one that is gone.
+fn end_session(list: &List, uuid: &str) {
+    let path = list.path(&format!("run/claims/{uuid}.json"));
+    let mut claim: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    claim["pid"] = i32::MAX.into();
+    claim["born"] = 1.into();
+    std::fs::write(path, claim.to_string()).unwrap();
+}
+
+#[test]
+fn what_a_command_cannot_use_is_refused() {
+    let Some(list) = List::new("extra") else {
+        return;
+    };
+    let uuid = list.add("Alpha job", &[]);
+    assert!(list.refused(&["next", "beta"]).contains("--project beta"));
+    list.refused(&["start", &uuid, "abcdef12"]);
+    list.refused(&["note", &uuid, "--append", "First.", "--append", "Second."]);
+    let ask = [
+        "--project",
+        "storefront",
+        "--pick",
+        "A",
+        "--option",
+        "B",
+        "--",
+        "Which?",
+    ];
+    assert!(
+        list.refused(&[&["ask", "abcdef12"], &ask[..]].concat())
+            .contains("starts with abcdef12")
+    );
+    assert!(list.task(&uuid)["start"].is_null());
+    assert!(!list.path(&format!("data/notes/{uuid}.md")).exists());
+    assert_eq!(list.export().len(), 1);
+}
+
+#[test]
+fn a_restarted_session_keeps_its_start_and_a_peek_stops_nothing() {
+    let Some(list) = List::new("restarted") else {
+        return;
+    };
+    let run = |session: &str, args: &[&str]| {
+        let out = list
+            .command(args)
+            .env("WAYBILL_SESSION", session)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let uuid = list.add("Half built", &[]);
+    run("one", &["start", &uuid]);
+    end_session(&list, &uuid);
+    assert!(!run("one", &["next", "--peek"]).contains("abandoned"));
+    assert!(!run("one", &["next"]).contains("abandoned"));
+    assert!(!list.task(&uuid)["start"].is_null());
+    // Another session finds it abandoned, once that process is gone too.
+    end_session(&list, &uuid);
+    assert!(run("two", &["next", "--peek"]).contains("Would stop an abandoned start"));
+    assert!(!list.task(&uuid)["start"].is_null());
+    assert!(run("two", &["next"]).contains("Stopped an abandoned start"));
+    assert!(list.task(&uuid)["start"].is_null());
+}
+
+#[test]
+fn a_config_that_did_not_load_reads_no_list() {
+    let Some(list) = List::new("unread") else {
+        return;
+    };
+    let uuid = list.add("On the wrong list", &[]);
+    list.config("[board]\nfullscren = true\n");
+    for args in [
+        &["show", &uuid][..],
+        &["find", "wrong"],
+        &["lint"],
+        &["next", "--peek"],
+        &["note", &uuid],
+        &["lanes"],
+        &["snapshot"],
+    ] {
+        assert!(list.refused(args).contains("did not load"), "{args:?}");
+    }
 }

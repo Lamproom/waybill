@@ -89,6 +89,31 @@ ID is a task's uuid or its first 8 characters. A value may be written
 there on is words. --demo makes glance, go, lanes, snapshot, bar and serve
 read a made-up list. The board itself is `waybill-board`.";
 
+/// Flags that may be given more than once. Any other given twice is refused:
+/// only one of its values could count.
+const REPEATED: [&str; 4] = ["--tag", "--untag", "--option", "--after"];
+
+/// How many words a command takes, for those that take no text. One more is
+/// refused: `next beta` would otherwise start a task of any project.
+const WORDS: &[(&str, usize)] = &[
+    ("next", 0),
+    ("start", 1),
+    ("show", 1),
+    ("keep", 1),
+    ("go", 1),
+    ("glance", 0),
+    ("lanes", 0),
+    ("lint", 0),
+    ("snapshot", 0),
+    ("whoami", 0),
+    ("doctor", 0),
+    ("bar", 0),
+    ("toggle", 0),
+    ("hide", 0),
+    ("serve", 0),
+    ("pair", 0),
+];
+
 /// What each command takes: flags with a value, then switches. Anything
 /// else is refused before the list is touched, so a typo or a `--help`
 /// never finishes a task.
@@ -205,7 +230,11 @@ impl Args {
                             format!("{name} needs a value ({name}=... for one that starts with --)")
                         })?,
                 };
-                a.values.entry(name.to_string()).or_default().push(v);
+                let values = a.values.entry(name.to_string()).or_default();
+                if !values.is_empty() && !REPEATED.contains(&name) {
+                    bail!("{name} is given twice; nothing was changed");
+                }
+                values.push(v);
             } else if switches.contains(&name) && given.is_none() {
                 a.switches.push(name.to_string());
             } else if arg.starts_with("--") {
@@ -219,6 +248,15 @@ impl Args {
         }
         if !ended {
             a.before = a.words.len();
+        }
+        if let Some((_, most)) = WORDS.iter().find(|w| w.0 == command)
+            && let Some(extra) = a.words.get(*most).filter(|_| !a.help)
+        {
+            let hint = match command {
+                "next" => format!(" (did you mean --project {extra}?)"),
+                _ => String::new(),
+            };
+            bail!("waybill {command} does not take {extra:?}{hint}; nothing was changed");
         }
         Ok(a)
     }
@@ -349,10 +387,8 @@ fn snapshot(demo: bool) -> Snapshot {
 }
 
 fn desk() -> Desk {
-    let (cfg, problem) = Config::load();
-    if let Some(p) = problem {
-        eprintln!("waybill: config ignored: {p}");
-    }
+    // One that did not load is refused by whatever reads or writes next.
+    let (cfg, _) = Config::load();
     Desk::open(cfg)
 }
 
@@ -393,7 +429,12 @@ fn run() -> anyhow::Result<()> {
             print(json, &n, || {
                 for c in &n.cleared {
                     println!(
-                        "Stopped an abandoned start: {} {} ({})",
+                        "{} an abandoned start: {} {} ({})",
+                        if a.has("--peek") {
+                            "Would stop"
+                        } else {
+                            "Stopped"
+                        },
                         &c.uuid[..8],
                         c.title,
                         c.why
@@ -713,7 +754,9 @@ fn run() -> anyhow::Result<()> {
                 |w: &str| w.len() >= 6 && w.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
             let existing = if a.before >= 1 && a.words.first().is_some_and(|w| hex(w)) {
                 let w = a.words[0].as_str();
-                if a.words.len() == 1 {
+                // An id alone before the `--` is one, found or not: a typo
+                // in it must not file a new decision.
+                if a.before == 1 {
                     Some(w)
                 } else {
                     let snap = desk.snapshot_light(now)?;
@@ -812,7 +855,7 @@ fn run() -> anyhow::Result<()> {
                     println!(
                         "  {:<11} {:<14} {}",
                         g.verdict.name(),
-                        g.project,
+                        waybill_core::plan::project_name(&g.project),
                         glance_line(&s, g)
                     );
                 }
@@ -823,6 +866,9 @@ fn run() -> anyhow::Result<()> {
                 bail!("which project? waybill go PROJECT");
             };
             let s = snapshot(demo);
+            if let Some(e) = &s.error {
+                eprintln!("waybill: {e}");
+            }
             let trusted = waybill_core::model::glance(&s)
                 .iter()
                 .any(|g| g.project == *project && g.trusted);
