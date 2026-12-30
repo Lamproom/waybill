@@ -8,6 +8,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import java.io.IOException
 import java.util.UUID
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -46,10 +47,17 @@ class SayReceiver : BroadcastReceiver() {
                     Watch.now(ctx)
                 }.onFailure {
                     val why = it.message ?: "The desk did not take it."
-                    Notices.giveBack(ctx, card, words, why, ask)
+                    // Words that left and got no answer may be done by now.
+                    val sent = when (it) {
+                        is ApiError, is SSLException -> false
+                        is Unreachable -> it.sent
+                        else -> true
+                    }
+                    Notices.giveBack(ctx, card, words, why, ask, sent)
                     Toast.makeText(ctx, why, Toast.LENGTH_LONG).show()
-                    // An old button on a card already settled: bring the notifications up to date.
-                    if (it is ApiError) Watch.now(ctx)
+                    // Done after all, or an old button on a card already
+                    // settled: bring the notifications up to date.
+                    Watch.now(ctx)
                 }
                 pending.finish()
             }

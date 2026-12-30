@@ -168,13 +168,13 @@ object Notices {
     /**
      * Gives back an answer the desk did not take: its notification again,
      * with what was said in it. Android keeps the reply field spinning until
-     * the notification changes.
+     * the notification changes. What was [sent] may still be done.
      */
-    fun giveBack(ctx: Context, uuid: String, words: String, why: String, ask: String) {
+    fun giveBack(ctx: Context, uuid: String, words: String, why: String, ask: String, sent: Boolean) {
         val g = Store.glance(ctx) ?: return
         val card = g.decisions.firstOrNull { it.uuid == uuid } ?: return
         if (!allowed(ctx)) return
-        val text = "Not sent: ${words.removePrefix("rule ")}. $why"
+        val text = "${if (sent) "No answer yet" else "Not sent"}: ${words.removePrefix("rule ")}. $why"
         val n = decision(ctx, g, card, ask)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))

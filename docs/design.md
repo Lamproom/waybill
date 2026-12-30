@@ -965,7 +965,8 @@ something about a card is keyed by the card and the words, so a new screen
 that lands before the finger lifts loses the press and never moves it to
 another card. A swipe on the Board counts when it is let go, once. A decision
 asked again with other options gets a new notification in place of the old
-one, and an answer the desk did not take comes back in its notification.
+one, and an answer the desk did not take comes back in its notification, which
+says "Not sent", or "No answer yet" when it left and the desk may have done it.
 
 A `wire` number in each payload goes up when a change would break an
 older phone. The phone reads that number even when it can read nothing else,

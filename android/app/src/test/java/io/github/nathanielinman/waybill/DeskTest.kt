@@ -409,6 +409,8 @@ class DeskTest {
         run(4_000) { org.robolectric.shadows.ShadowToast.shownToastCount() > 0 }
         val after = nm.getNotification(Notices.id(decision.uuid))
         assertTrue("the notification was never updated after the reply", after !== shown)
+        // It got there and no answer came back: the desk may have done it.
+        assertTrue(after.extras.getCharSequence("android.text").toString().startsWith("No answer yet"))
     }
 
     /** A look that started before you ruled answers after the one that followed the ruling. */

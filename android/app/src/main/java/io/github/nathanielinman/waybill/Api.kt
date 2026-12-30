@@ -8,6 +8,7 @@ import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLEncoder
 import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -22,8 +23,11 @@ import kotlinx.serialization.json.jsonPrimitive
 /** The desk answered with an error, in its own words. */
 class ApiError(val status: Int, message: String) : IOException(message)
 
-/** The desk is not there: asleep, off the network, or `waybill serve` is not running. */
-class Unreachable(message: String, cause: Throwable) : IOException(message, cause)
+/**
+ * The desk is not there: asleep, off the network, or `waybill serve` is not
+ * running. What was [sent] before it went quiet may be done all the same.
+ */
+class Unreachable(message: String, cause: Throwable, val sent: Boolean) : IOException(message, cause)
 
 /** The desk sends a wire this app cannot read. */
 class NewerDesk : IOException("The desk speaks a newer Waybill. Update this app.")
@@ -156,6 +160,7 @@ class Api(private val pairing: Pairing) {
     private fun call(method: String, path: String, body: String?, readTimeoutMs: Int): Answer {
         val url = URI(pairing.url + path).toURL()
         val conn = url.openConnection() as HttpURLConnection
+        var sent = false
         open = conn
         try {
             conn.requestMethod = method
@@ -167,7 +172,7 @@ class Api(private val pairing: Pairing) {
             if (body != null) {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
-                conn.outputStream.use { it.write(body.toByteArray()) }
+                conn.outputStream.use { sent = true; it.write(body.toByteArray()) }
             }
             val status = conn.responseCode
             val stream = if (status in 200..299) conn.inputStream else conn.errorStream
@@ -180,13 +185,20 @@ class Api(private val pairing: Pairing) {
             }
             return Answer(text, conn.getHeaderField("Waybill-Now")?.toLongOrNull())
         } catch (e: UnknownHostException) {
-            throw Unreachable("Can't find ${url.host}. Is this phone on the desk's network?", e)
+            throw Unreachable("Can't find ${url.host}. Is this phone on the desk's network?", e, sent)
         } catch (e: ConnectException) {
-            throw Unreachable("The desk isn't answering. Is waybill serve running?", e)
+            throw Unreachable("The desk isn't answering. Is waybill serve running?", e, sent)
         } catch (e: NoRouteToHostException) {
-            throw Unreachable("Can't reach the desk. Is this phone on its network?", e)
+            throw Unreachable("Can't reach the desk. Is this phone on its network?", e, sent)
         } catch (e: SocketTimeoutException) {
-            throw Unreachable("The desk took too long to answer.", e)
+            throw Unreachable("The desk took too long to answer.", e, sent)
+        } catch (e: ApiError) {
+            throw e
+        } catch (e: SSLException) {
+            // Says what is wrong with the certificate.
+            throw e
+        } catch (e: IOException) {
+            throw Unreachable(if (sent) "The desk hung up without an answer." else "Can't reach the desk.", e, sent)
         } finally {
             conn.disconnect()
         }
