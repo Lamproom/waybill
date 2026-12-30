@@ -47,7 +47,7 @@ class Watch(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, param
                 // A list that could not be read says nothing about what waits
                 // or what is settled: what it last said stays, with the reason.
                 if (glance.lamp.state == "error") {
-                    Store.setTrouble(applicationContext, glance.lamp.why.trimEnd('.'))
+                    Store.setTrouble(applicationContext, Freshness.UNREADABLE)
                 } else {
                     Store.setGlance(applicationContext, glance)
                     Notices.show(applicationContext, glance)

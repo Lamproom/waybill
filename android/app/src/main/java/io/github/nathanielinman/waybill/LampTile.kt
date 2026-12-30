@@ -21,18 +21,11 @@ class LampTile : TileService() {
         tile.label = "Waybill"
         if (g == null) {
             tile.state = Tile.STATE_INACTIVE
-            tile.subtitle = when {
-                Store.pairing(this) == null -> "not paired"
-                fresh.problem == Freshness.REFUSED -> "pair it again"
-                else -> "no answer yet"
-            }
+            tile.subtitle = if (Store.pairing(this) == null) "not paired" else fresh.short
         } else if (fresh.problem != null) {
             // What waited then may not now, and calm then says nothing now.
             tile.state = Tile.STATE_INACTIVE
-            tile.subtitle = when (fresh.problem) {
-                Freshness.REFUSED -> "pair it again"
-                else -> "no news since ${fresh.asOf}"
-            }
+            tile.subtitle = fresh.short
         } else {
             tile.state = if (g.lamp.state == "calm") Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
             tile.subtitle = when {

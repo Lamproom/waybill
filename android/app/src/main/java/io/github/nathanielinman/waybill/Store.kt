@@ -83,11 +83,22 @@ data class Freshness(
     /** What is wrong, in a few words; null while the glance can be trusted. */
     val problem: String?,
 ) {
+    /** The same where only a few letters fit, as under the tile. */
+    val short: String
+        get() = when (problem) {
+            REFUSED -> "pair it again"
+            NEWER -> "update this app"
+            UNREADABLE -> "list unreadable"
+            else -> if (asOf != null) "no news since $asOf" else "no answer yet"
+        }
+
     companion object {
         /** Three looks missed: Android runs them 15 minutes apart, loosely. */
         const val OLD = 50 * 60_000L
 
         const val REFUSED = "The desk refused this phone: pair it again"
+        const val NEWER = "The desk is newer: update this app"
+        const val UNREADABLE = "The task list could not be read"
 
         fun of(ctx: Context, now: Long = System.currentTimeMillis()): Freshness =
             of(Store.glanceAt(ctx), Store.trouble(ctx), now)
@@ -106,7 +117,7 @@ data class Freshness(
         fun trouble(e: Throwable): String = when {
             e is ApiError && e.status == 401 -> REFUSED
             e is ApiError -> "The desk answered with an error"
-            e is NewerDesk -> "The desk is newer: update this app"
+            e is NewerDesk -> NEWER
             else -> "Can't reach the desk"
         }
     }
