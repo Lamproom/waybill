@@ -1,6 +1,7 @@
 package io.github.nathanielinman.waybill
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -76,6 +77,11 @@ class WireTest {
         assertEquals("id-1", ids.of("visit tried it", "other card"))
         ids.answered("visit tried it", "u")
         assertEquals("said again later is a new thing", "id-2", ids.of("visit tried it", "u"))
+        // Another answer about the card moves it on, but a visit is still the same visit.
+        val start = ids.of("start", "u")
+        ids.answered("high", "u")
+        assertEquals("id-2", ids.of("visit tried it", "u"))
+        assertNotEquals(start, ids.of("start", "u"))
     }
 
     @Test

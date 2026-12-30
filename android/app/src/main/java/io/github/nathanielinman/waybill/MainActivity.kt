@@ -75,8 +75,8 @@ class MainActivity : ComponentActivity() {
             WaybillTheme(if (screen != null) Colors.from(screen.palette, screen.projects, screen.outcomes) else Colors.default) {
                 when {
                     proposed != null -> ConfirmPair(proposed, st.pairing, { done -> model.pair(proposed, done) }, model::dismiss)
-                    st.pairing == null || st.unpaired -> PairScreen(model, st.status.problem.takeIf { st.unpaired })
-                    screen == null -> Waiting(st.status.problem)
+                    st.pairing == null || st.unpaired -> PairScreen(model, st.status.wrong.takeIf { st.unpaired })
+                    screen == null -> Waiting(st.status.wrong)
                     else -> Shell(
                         screen = screen,
                         tab = st.tab,
@@ -84,7 +84,8 @@ class MainActivity : ComponentActivity() {
                         openCard = st.openCard,
                         page = st.page,
                         acts = object : Acts {
-                            override fun open(uuid: String) = model.open(uuid)
+                            // A line keeps its stops longer than the list keeps their cards.
+                            override fun open(uuid: String) = if (screen.card(uuid) != null) model.open(uuid) else Unit
                             override fun say(text: String, card: String?, done: (Boolean) -> Unit) = model.say(text, card, done)
                             override fun sayAll(words: List<Pair<String, String?>>, done: (Boolean) -> Unit) = model.sayAll(words, done)
                             override fun view(id: String) = model.tab(id)

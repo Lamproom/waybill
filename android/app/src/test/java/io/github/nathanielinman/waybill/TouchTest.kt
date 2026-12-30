@@ -2,6 +2,7 @@ package io.github.nathanielinman.waybill
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.TouchInjectionScope
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -198,5 +200,43 @@ class TouchTest {
         compose.onNode(hasSetTextAction() and hasAnySibling(hasText("What happened, and what is next"))).performTextInput("a long story")
         tester.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("a long story").assertExists()
+    }
+
+    /** Android ends the app in the background; it comes back with no card open, and another one is. */
+    @Test
+    fun wordsForOneCardAreNotHandedToAnother() {
+        val tester = StateRestorationTester(compose)
+        var opener: (String) -> Unit = {}
+        tester.setContent {
+            var open by remember { mutableStateOf<String?>(null) }
+            opener = { open = it }
+            WaybillTheme(Colors.from(demo.palette)) { Shell(demo, "desk", {}, open, open?.let { Fixtures.pages[it] }, Acts.none, {}) }
+        }
+        val hint = hasSetTextAction() and hasAnySibling(hasText("A closing line, or just Enter"))
+        compose.runOnIdle { opener(swiped.uuid) }
+        compose.onNodeWithText("Done").performClick()
+        compose.onNode(hint).performTextInput("lantern plays fine now")
+        tester.emulateSavedInstanceStateRestore()
+        compose.runOnIdle { opener(ready.uuid) }
+        compose.onNode(hint).assertDoesNotExist()
+        // Nor when its own prompt is opened.
+        compose.onNodeWithText("Done").performClick()
+        compose.onNode(hint).assertExists()
+        compose.onNodeWithText("lantern plays fine now").assertDoesNotExist()
+    }
+
+    /** A line keeps a finished stop for two weeks, the list its card for one. */
+    @Test
+    fun aStopWithoutACardLeavesTheLineAlone() {
+        val gone = demo.snapshot.lines.first().stops.first().uuid
+        val screen = demo.copy(snapshot = demo.snapshot.copy(cards = demo.snapshot.cards.filter { it.uuid != gone }))
+        val about = mutableListOf<String?>()
+        val acts = object : Acts by Acts.none {
+            override fun say(text: String, card: String?, done: (Boolean) -> Unit) { about += card }
+        }
+        show { Shell(screen, "lines", {}, gone, null, acts, {}) }
+        compose.onNode(hasSetTextAction()).performTextInput("new buy milk")
+        compose.onNode(hasSetTextAction()).performImeAction()
+        assertEquals(listOf<String?>(null), about)
     }
 }

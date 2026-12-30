@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.nathanielinman.waybill.ui.Status
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Everything the app shows, in one value. */
 data class UiState(
@@ -62,31 +65,37 @@ class Model(app: Application) : AndroidViewModel(app) {
             val after = _state.value.screen?.version
             try {
                 val screen = api.ask { screen(after) }
-                if (screen.wire > WIRE) {
-                    problem("The desk speaks a newer Waybill. Update this app.")
-                    delay(60_000)
-                } else if (screen.version != after) {
+                if (screen.version != after) {
                     readAt = SystemClock.elapsedRealtime()
                     deskTime = screen.snapshot.now
-                    _state.update { it.copy(screen = screen, unpaired = false, status = it.status.copy(problem = null)) }
+                    _state.update { st ->
+                        st.copy(
+                            screen = screen, unpaired = false, status = st.status.copy(away = null),
+                            // One that has left the list is not open any more.
+                            openCard = st.openCard?.takeIf { screen.card(it) != null },
+                        )
+                    }
                     refreshPage()
                 } else {
-                    _state.update { it.copy(unpaired = false, status = it.status.copy(problem = null)) }
+                    _state.update { it.copy(unpaired = false, status = it.status.copy(away = null)) }
                     // Opened while the desk was away, the card has no buttons yet.
                     if (_state.value.openCard != null && _state.value.page == null) refreshPage()
                 }
             } catch (e: CancellationException) {
                 // Left the screen, or paired again: not a problem to show.
                 throw e
+            } catch (e: NewerDesk) {
+                away(e.message)
+                delay(60_000)
             } catch (e: ApiError) {
-                problem(e.message ?: "The desk said no.")
+                away(e.message ?: "The desk said no.")
                 if (e.status == 401) {
                     _state.update { it.copy(unpaired = true) }
                     return
                 }
                 delay(10_000)
             } catch (e: Exception) {
-                problem(e.message ?: "Can't reach the desk.")
+                away(e.message ?: "Can't reach the desk.")
                 delay(5_000)
             }
         }
@@ -108,10 +117,10 @@ class Model(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun problem(text: String) = _state.update { it.copy(status = it.status.copy(problem = text)) }
+    private fun away(why: String?) = _state.update { it.copy(status = it.status.copy(away = why)) }
 
     fun tab(id: String) {
-        _state.update { it.copy(tab = id) }
+        _state.update { it.copy(tab = id, status = it.status.copy(problem = null)) }
         if (id == "log") markLooked()
     }
 
@@ -124,14 +133,23 @@ class Model(app: Application) : AndroidViewModel(app) {
     }
 
     fun open(uuid: String?) {
-        _state.update { it.copy(openCard = uuid, page = if (uuid == it.page?.uuid) it.page else null) }
+        _state.update {
+            it.copy(
+                openCard = uuid, page = if (uuid == it.page?.uuid) it.page else null,
+                status = it.status.copy(problem = null),
+            )
+        }
         if (uuid != null) refreshPage()
     }
 
+    /** The card's page being read: an older answer must not come after a newer one. */
+    private var paging: Job? = null
+
     private fun refreshPage() {
+        paging?.cancel()
         val uuid = _state.value.openCard ?: return
         val api = api() ?: return
-        viewModelScope.launch {
+        paging = viewModelScope.launch {
             val page = runCatching { api.ask { page(uuid) } }.getOrNull()
             if (page != null && _state.value.openCard == uuid) _state.update { it.copy(page = page) }
         }
@@ -152,22 +170,23 @@ class Model(app: Application) : AndroidViewModel(app) {
         val api = api() ?: return done(false)
         if (words.any { it in sending }) return done(false)
         sending += words
-        _state.update { it.copy(status = it.status.copy(busy = true, line = null)) }
+        _state.update { it.copy(status = it.status.copy(busy = true, problem = null, line = null)) }
         viewModelScope.launch {
-            var went = true
-            try {
-                for ((text, card) in words) sayOne(api, text, card)
-                Watch.now(ctx)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                went = false
-                _state.update { it.copy(status = Status(problem = e.message ?: "That did not work.")) }
-            } finally {
-                sending -= words.toSet()
+            // What was said just before the app was left is still sent, all of it.
+            withContext(NonCancellable) {
+                var went = true
+                try {
+                    for ((text, card) in words) sayOne(api, text, card)
+                    Watch.now(ctx)
+                } catch (e: Exception) {
+                    went = false
+                    _state.update { it.copy(status = it.status.copy(problem = e.message ?: "That did not work.")) }
+                } finally {
+                    sending -= words.toSet()
+                }
+                _state.update { it.copy(status = it.status.copy(busy = false)) }
+                done(went)
             }
-            _state.update { it.copy(status = it.status.copy(busy = false)) }
-            done(went)
         }
     }
 
@@ -184,26 +203,40 @@ class Model(app: Application) : AndroidViewModel(app) {
             said.view != null -> _state.update { it.copy(tab = said.view, openCard = null) }
             said.new != null -> {
                 val added = api.ask { add(said.new, "", "", mine = false, note = "", id = "$id-add") }
-                _state.update { it.copy(status = Status(line = added.result ?: added.said)) }
+                did(added)
                 ids.answered(text, card)
                 return
             }
         }
         ids.answered(text, card)
-        _state.update { it.copy(status = Status(line = said.result ?: said.said)) }
+        did(said)
         // A finished card leaves the sheet; anything else stays open.
         val closes = said.result?.let { it.startsWith("Finished") || it.startsWith("Ruled") } == true
         if (closes && _state.value.openCard == card) open(null)
     }
 
+    private fun did(said: Said) =
+        _state.update { it.copy(status = it.status.copy(problem = null, line = said.result ?: said.said)) }
+
     /** A `waybill://pair` link from the camera, a page or another app: it waits for a yes. */
     fun propose(link: String) {
-        val pairing = Pairing.parse(link) ?: return problem("That is not a waybill pair link.")
+        val pairing = Pairing.parse(link)
+        if (pairing == null) {
+            _state.update { it.copy(status = it.status.copy(problem = "That is not a waybill pair link.")) }
+            return
+        }
         if (pairing == _state.value.pairing && !_state.value.unpaired) return
+        if (pairing != _state.value.proposed) joining?.cancel()
         _state.update { it.copy(proposed = pairing) }
     }
 
-    fun dismiss() = _state.update { it.copy(proposed = null) }
+    /** The pairing on its way, for as long as it can be taken back. */
+    private var joining: Job? = null
+
+    fun dismiss() {
+        joining?.cancel()
+        _state.update { it.copy(proposed = null) }
+    }
 
     /** Pairs with the desk from a `waybill://pair` link, checking it answers first. */
     fun pair(link: String, done: (String?) -> Unit) {
@@ -211,7 +244,8 @@ class Model(app: Application) : AndroidViewModel(app) {
     }
 
     fun pair(pairing: Pairing, done: (String?) -> Unit) {
-        viewModelScope.launch {
+        joining?.cancel()
+        joining = viewModelScope.launch {
             val hello = runCatching { Api(pairing).ask { hello() } }
             hello.onSuccess {
                 Store.pair(ctx, pairing)

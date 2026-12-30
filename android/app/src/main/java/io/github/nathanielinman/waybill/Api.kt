@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -23,6 +24,9 @@ class ApiError(val status: Int, message: String) : IOException(message)
 
 /** The desk is not there: asleep, off the network, or `waybill serve` is not running. */
 class Unreachable(message: String, cause: Throwable) : IOException(message, cause)
+
+/** The desk sends a wire this app cannot read. */
+class NewerDesk : IOException("The desk speaks a newer Waybill. Update this app.")
 
 /**
  * Ids for what is said to the desk. Words that got no answer keep their id
@@ -36,10 +40,12 @@ class Ids(private val fresh: () -> String = { java.util.UUID.randomUUID().toStri
     /**
      * An answer about a card moves it on: the same words said to it later
      * mean it again ("start", "stop", "start"), so none of its ids is kept.
+     * A visit is only ever added: until it is answered, saying it again is
+     * the same one.
      */
     fun answered(text: String, card: String?) {
         waiting.remove(text to card)
-        if (card != null) waiting.keys.removeAll { it.second == card }
+        if (card != null) waiting.keys.removeAll { (said, about) -> about == card && !said.startsWith("visit ") }
     }
 }
 
@@ -92,10 +98,24 @@ class Api(private val pairing: Pairing) {
     /** The screen; with [after], waits on the desk until something newer exists. */
     fun screen(after: Long? = null): Screen {
         val path = if (after == null) "/v1/screen" else "/v1/screen?after=$after"
-        return wireJson.decodeFromString(get(path, readTimeoutMs = if (after == null) 20_000 else 40_000))
+        val answer = call("GET", path, null, if (after == null) 20_000 else 40_000)
+        val screen = read<Screen>(answer.text) { it.wire }
+        // The desk keeps a screen until something in it changes: its time is
+        // when it was made.
+        return answer.now?.let { screen.copy(snapshot = screen.snapshot.copy(now = it)) } ?: screen
     }
 
-    fun glance(): Glance = wireJson.decodeFromString(get("/v1/glance"))
+    fun glance(): Glance = read(get("/v1/glance")) { it.wire }
+
+    /** Reads what carries a wire number, or says that it is newer than this app. */
+    private inline fun <reified T> read(text: String, wire: (T) -> Int): T {
+        val it = try {
+            wireJson.decodeFromString<T>(text)
+        } catch (e: SerializationException) {
+            throw if (runCatching { wireJson.decodeFromString<Wired>(text).wire }.getOrDefault(0) > WIRE) NewerDesk() else e
+        }
+        return if (wire(it) > WIRE) throw NewerDesk() else it
+    }
 
     fun page(uuid: String): Page =
         wireJson.decodeFromString(get("/v1/card/" + URLEncoder.encode(uuid, "UTF-8")))
@@ -126,11 +146,14 @@ class Api(private val pairing: Pairing) {
         return wireJson.decodeFromString(post("/v1/add", body))
     }
 
-    private fun get(path: String, readTimeoutMs: Int = 20_000): String = call("GET", path, null, readTimeoutMs)
+    private fun get(path: String): String = call("GET", path, null, 20_000).text
 
-    private fun post(path: String, body: JsonObject): String = call("POST", path, body.toString(), 60_000)
+    private fun post(path: String, body: JsonObject): String = call("POST", path, body.toString(), 60_000).text
 
-    private fun call(method: String, path: String, body: String?, readTimeoutMs: Int): String {
+    /** What the desk answered, and its clock then, in its seconds. */
+    private class Answer(val text: String, val now: Long?)
+
+    private fun call(method: String, path: String, body: String?, readTimeoutMs: Int): Answer {
         val url = URI(pairing.url + path).toURL()
         val conn = url.openConnection() as HttpURLConnection
         open = conn
@@ -155,7 +178,7 @@ class Api(private val pairing: Pairing) {
                 }.getOrNull()
                 throw ApiError(status, message ?: "The desk answered $status.")
             }
-            return text
+            return Answer(text, conn.getHeaderField("Waybill-Now")?.toLongOrNull())
         } catch (e: UnknownHostException) {
             throw Unreachable("Can't find ${url.host}. Is this phone on the desk's network?", e)
         } catch (e: ConnectException) {

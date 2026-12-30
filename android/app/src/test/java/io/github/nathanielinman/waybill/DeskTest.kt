@@ -123,14 +123,34 @@ class DeskTest {
 
     // ---- the long poll
 
+    /** The number goes up when this app could no longer read the rest. */
     @Test
-    fun aNewerWireIsNotAskedForInATightLoop() {
-        val d = desk { _, _ -> 200 to screen(5, wire = WIRE + 1) }
-        Store.pair(app, d.pairing)
+    fun aNewerWireSaysToUpdateAndIsNotAskedForInATightLoop() {
+        for (body in listOf(screen(5, wire = WIRE + 1), """{"wire":${WIRE + 1},"version":5,"tasks":[]}""")) {
+            val d = desk { _, _ -> 200 to body }
+            Store.pair(app, d.pairing)
+            val m = Model(app)
+            val job = scope.launch { m.follow() }
+            run(2_000)
+            job.cancel()
+            assertEquals(NewerDesk().message, m.state.value.status.wrong)
+            assertTrue("${d.hits.size} requests in 2 s with no delay elapsed", d.hits.size <= 2)
+        }
+    }
+
+    @Test
+    fun notNowStopsAPairingOnItsWay() {
+        val old = desk { _, _ -> 200 to screen(1) }
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val new = desk { _, _ -> gate.await(); 200 to """{"wire":1,"version":9}""" }
+        Store.pair(app, old.pairing)
         val m = Model(app)
-        scope.launch { m.follow() }
-        run(2_000)
-        assertTrue("${d.hits.size} requests in 2 s with no delay elapsed", d.hits.size <= 2)
+        m.propose("waybill://pair?url=${java.net.URLEncoder.encode(new.pairing.url, "UTF-8")}&token=${new.pairing.token}")
+        m.pair(m.state.value.proposed!!) {}
+        run(3_000) { new.hits.isNotEmpty() }
+        m.dismiss()
+        gate.countDown(); run(500)
+        assertEquals(old.pairing, Store.pairing(app))
     }
 
     @Test
@@ -209,11 +229,36 @@ class DeskTest {
         run(700)
         down = false
         repeat(5) { main.idleFor(Duration.ofSeconds(11)); run(500) }
-        assertNull("the desk is back", m.state.value.status.problem)
+        assertNull("the desk is back", m.state.value.status.wrong)
         assertNotNull("the open card still has no buttons and no note", m.state.value.page)
     }
 
     // ---- saying things
+
+    /** Other agents write to the list all day, and each write answers the poll. */
+    @Test
+    fun whyTheDeskRefusedStaysOnTheScreen() {
+        val refused = "That is not a date Taskwarrior reads."
+        val said = java.util.concurrent.CountDownLatch(1)
+        val d = desk { p, _ ->
+            when {
+                p == "/v1/say" -> 422 to """{"error":"$refused"}"""
+                "after=1" in p -> { said.await(); 200 to screen(2) }
+                "after" in p -> { Thread.sleep(5_000); null }
+                else -> 200 to screen(1)
+            }
+        }
+        Store.pair(app, d.pairing)
+        val m = Model(app)
+        scope.launch { m.follow() }
+        run(3_000) { m.state.value.screen != null }
+        var went: Boolean? = null
+        m.say("park blursday", "u1") { went = it }
+        run(3_000) { went != null }
+        said.countDown()
+        run(3_000) { m.state.value.screen?.version == 2L }
+        assertEquals(refused, m.state.value.status.wrong)
+    }
 
     @Test
     fun aBatchThatIsNotSentSaysSo() {
@@ -326,6 +371,14 @@ class DeskTest {
         val buttons = n.actions.map { it.title.toString() }
         n.actions[1].actionIntent.send(); main.idle()
         assertEquals("Ship on Friday", buttons.first())
+    }
+
+    @Test
+    fun anAlarmThatBecomesADecisionIsAsked() {
+        val g = asked(listOf("Roll back", "Fix forward"))
+        Notices.show(app, g.copy(alarms = g.decisions, decisions = emptyList(), options = emptyMap()))
+        Notices.show(app, g)
+        assertEquals("Roll back", nm.getNotification(Notices.id(decision.uuid)).actions.first().title.toString())
     }
 
     @Test

@@ -938,6 +938,12 @@ Three things moved into the core so every screen shares them:
 Every field the outcomes added is optional on the phone's side, so an older
 phone reads a newer server; the `wire` number did not move.
 
+Words said to a card stay that card's: what was typed for one survives a turn
+of the phone, and is dropped when Android ends the app in the background and
+another card is opened. Why the desk refused something stays on the screen
+until the next thing you do; why the desk is not heard from stays until it is.
+Words on their way when the app is left are still sent.
+
 The phone keeps the last `Glance` with the time it came. The widget always
 shows that time. When a look at the desk fails, the desk cannot read its list,
 or 50 minutes pass without a look, the widget and the tile stop showing the
@@ -954,7 +960,8 @@ asked again with other options gets a new notification in place of the old
 one, and an answer the desk did not take comes back in its notification.
 
 A `wire` number in each payload goes up when a change would break an
-older phone.
+older phone. The phone reads that number even when it can read nothing else,
+says that the app needs an update, and asks once a minute.
 
 ### `waybill serve`
 

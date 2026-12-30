@@ -18,6 +18,10 @@ val wireJson = Json {
 /** The wire version this app reads. The desk raises it for a breaking change. */
 const val WIRE = 1
 
+/** No more than the number, which a screen this app cannot read has too. */
+@Serializable
+data class Wired(val wire: Int)
+
 @Serializable
 data class Visit(val at: Long, val text: String, val shas: List<String> = emptyList())
 

@@ -42,8 +42,8 @@ object Store {
     }
 
     /**
-     * What a notification has already been shown for: an alarm by its uuid, a
-     * decision by its uuid and what it asked.
+     * What a notification has already been shown for: each by its uuid, with
+     * "alarm" for one and what it asked for a decision.
      */
     fun seen(ctx: Context): Set<String> = prefs(ctx).getStringSet(SEEN, emptySet()) ?: emptySet()
 
@@ -106,6 +106,7 @@ data class Freshness(
         fun trouble(e: Throwable): String = when {
             e is ApiError && e.status == 401 -> REFUSED
             e is ApiError -> "The desk answered with an error"
+            e is NewerDesk -> "The desk is newer: update this app"
             else -> "Can't reach the desk"
         }
     }

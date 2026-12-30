@@ -39,7 +39,10 @@ class Watch(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, param
 
     private suspend fun look() {
         val pairing = Store.pairing(applicationContext) ?: return
-        runCatching { Api(pairing).ask { glance() } }
+        val answer = runCatching { Api(pairing).ask { glance() } }
+        // Paired with another desk meanwhile: this one's news is not for it.
+        if (Store.pairing(applicationContext) != pairing) return
+        answer
             .onSuccess { glance ->
                 // A list that could not be read says nothing about what waits
                 // or what is settled: what it last said stays, with the reason.
@@ -130,7 +133,7 @@ object Notices {
         if (!allowed(ctx)) return
         val nm = NotificationManagerCompat.from(ctx)
         val seen = Store.seen(ctx)
-        val now = g.alarms.associateWith { it.uuid } + g.decisions.associateWith { asked(g, it) }
+        val now = g.alarms.associateWith { "${it.uuid} alarm" } + g.decisions.associateWith { asked(g, it) }
         // What closed since: its notification goes too.
         val open = now.keys.map { it.uuid }.toSet()
         seen.map { it.substringBefore(' ') }.filter { it !in open }.forEach { nm.cancel(id(it)) }

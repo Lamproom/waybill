@@ -37,8 +37,17 @@ import io.github.nathanielinman.waybill.Page
 import io.github.nathanielinman.waybill.Screen
 import io.github.nathanielinman.waybill.Type
 
-/** What the frame says besides the views: a problem, or the last thing that happened. */
-data class Status(val problem: String? = null, val line: String? = null, val busy: Boolean = false)
+/** What the frame says besides the views: what is wrong, or the last thing that happened. */
+data class Status(
+    /** Why what you said was not done; it stays until you do something else. */
+    val problem: String? = null,
+    val line: String? = null,
+    val busy: Boolean = false,
+    /** Why the desk is not heard from, until it is. */
+    val away: String? = null,
+) {
+    val wrong: String? get() = problem ?: away
+}
 
 @Composable
 fun Header(screen: Screen, tab: String) {
@@ -105,8 +114,8 @@ fun SlashLine(screen: Screen, openCard: String?, acts: Acts, status: Status) {
                 T(card.title, Type.body, c.bright, lines = 1)
             }
         }
-        (status.problem ?: status.line)?.let {
-            T(it, Type.small, if (status.problem != null) c.bad else c.ok, lines = 2)
+        (status.wrong ?: status.line)?.let {
+            T(it, Type.small, if (status.wrong != null) c.bad else c.ok, lines = 2)
         }
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.tile)
@@ -152,6 +161,7 @@ fun Shell(
     firstLane: Int = 2,
 ) {
     val c = LocalColors.current
+    val card = openCard?.let { screen.card(it) }
     Box(Modifier.fillMaxSize().background(c.panel)) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Header(screen, tab)
@@ -170,11 +180,10 @@ fun Shell(
                 }
             }
             Column(Modifier.imePadding()) {
-                SlashLine(screen, openCard, acts, status)
+                SlashLine(screen, card?.uuid, acts, status)
                 Tabs(screen, tab, onTab)
             }
         }
-        val card = openCard?.let { screen.card(it) }
         if (card != null) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 CardSheet(screen, card, page, acts, onClose, status)

@@ -36,6 +36,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.nathanielinman.waybill.Card
 import io.github.nathanielinman.waybill.Colors
@@ -73,7 +75,8 @@ fun SwipeCard(screen: Screen, card: Card, acts: Acts) {
     val scope = rememberCoroutineScope()
     val say by rememberUpdatedState { words: String -> acts.say(words, card.uuid) }
     val toLeft by rememberUpdatedState(left)
-    // Which way the finger went first: 1 right, -1 left.
+    // Which way the finger went first: 1 to the end of the line (right,
+    // where text runs that way), -1 to its start. The box counts so too.
     val went = remember { mutableFloatStateOf(0f) }
     // Let go past the threshold, a swipe says its words, and the card springs
     // back to wait for the desk to move it. One taken back in a hurry, a
@@ -92,16 +95,17 @@ fun SwipeCard(screen: Screen, card: Card, acts: Acts) {
             Unit
         }
     }
+    val ahead = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
     SwipeToDismissBox(
         state,
-        modifier = Modifier.pointerInput(Unit) {
+        modifier = Modifier.pointerInput(ahead) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 went.floatValue = 0f
                 do {
                     val finger = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
                     val dx = (finger ?: down).position.x - down.position.x
-                    if (went.floatValue == 0f && abs(dx) > viewConfiguration.touchSlop) went.floatValue = sign(dx)
+                    if (went.floatValue == 0f && abs(dx) > viewConfiguration.touchSlop) went.floatValue = sign(dx) * ahead
                 } while (finger?.pressed == true)
             }
         },

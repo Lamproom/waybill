@@ -22,9 +22,8 @@ class SayReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val card = intent.getStringExtra(Notices.EXTRA_CARD) ?: return
         var words = intent.getStringExtra(Notices.EXTRA_WORDS) ?: return
-        RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notices.REPLY)?.let {
-            words = "$words ${it.toString().trim()}"
-        }
+        val typed = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notices.REPLY)
+        if (typed != null) words = "$words ${typed.toString().trim()}"
         val notice = intent.getIntExtra(Notices.EXTRA_NOTICE, 0)
         // Made with the notification, so a second press after a lost answer
         // is the same request; another ruling typed into it is not.
@@ -33,10 +32,11 @@ class SayReceiver : BroadcastReceiver() {
         val pairing = Store.pairing(ctx) ?: return
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
-            // Android gives a receiver a minute; the same press again is the
-            // same request, so giving up early does nothing twice.
+            // Android gives a button's receiver a minute and a typed reply's
+            // ten seconds; the same press again is the same request, so
+            // giving up early does nothing twice.
             val result = runCatching {
-                withTimeoutOrNull(PATIENCE) { Api(pairing).ask { say(words, card, id) } }
+                withTimeoutOrNull(if (typed != null) SHORT_PATIENCE else PATIENCE) { Api(pairing).ask { say(words, card, id) } }
                     ?: throw IOException("The desk took too long to answer.")
             }
             withContext(Dispatchers.Main) {
@@ -58,5 +58,6 @@ class SayReceiver : BroadcastReceiver() {
 
     private companion object {
         const val PATIENCE = 45_000L
+        const val SHORT_PATIENCE = 8_000L
     }
 }

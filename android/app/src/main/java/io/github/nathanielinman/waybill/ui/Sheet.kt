@@ -28,10 +28,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -99,11 +101,26 @@ fun Button(text: String, style: String, on: Boolean = false, onClick: () -> Unit
     ) { T(text, Type.body, fg) }
 }
 
+/**
+ * What was opened or typed for [owner], over a turn of the phone. When
+ * Android ends the app in the background it hands back what was kept, and
+ * whatever is open by then may be another card: that one's stays its own.
+ */
+@Composable
+private fun rememberFor(owner: String): MutableState<String?> = rememberSaveable(
+    owner,
+    saver = Saver<MutableState<String?>, ArrayList<String>>(
+        save = { kept -> kept.value?.let { arrayListOf(owner, it) } },
+        restore = { (whose, what) -> if (whose == owner) mutableStateOf(what) else null },
+    ),
+) { mutableStateOf(null) }
+
 /** A one-line prompt for a button that asks first ("A closing line, or just Enter"). */
 @Composable
-fun Prompt(hint: String, busy: Boolean, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
+fun Prompt(owner: String, hint: String, busy: Boolean, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
     val c = LocalColors.current
-    var text by rememberSaveable(hint) { mutableStateOf("") }
+    var kept by rememberFor(owner)
+    val text = kept.orEmpty()
     val send = { if (!busy) onSubmit(text) }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.well)
@@ -113,7 +130,7 @@ fun Prompt(hint: String, busy: Boolean, onSubmit: (String) -> Unit, onCancel: ()
         Box(Modifier.weight(1f)) {
             if (text.isEmpty()) T(hint, Type.body, c.dim)
             BasicTextField(
-                text, { text = it },
+                text, { kept = it },
                 textStyle = Type.body.copy(color = c.bright),
                 cursorBrush = SolidColor(c.accent),
                 singleLine = true,
@@ -168,8 +185,8 @@ fun CardSheet(screen: Screen, card: Card, page: Page?, acts: Acts, onClose: () -
     val s = screen.snapshot
     // By their words, so a prompt stays open over a turn of the phone and a
     // newer page.
-    var askingFor by rememberSaveable(card.uuid) { mutableStateOf<String?>(null) }
-    var choosingFor by rememberSaveable(card.uuid) { mutableStateOf<String?>(null) }
+    var askingFor by rememberFor(card.uuid)
+    var choosingFor by rememberFor(card.uuid)
     val gone = c.dropped(card.outcome)
     SheetFrame(onClose) {
         Column(
@@ -266,10 +283,10 @@ fun CardSheet(screen: Screen, card: Card, page: Page?, acts: Acts, onClose: () -
                 }
             }
             // What went wrong, where it can be seen: the sheet covers the line under it.
-            status.problem?.let { T(it, Type.small, c.bad) }
+            status.wrong?.let { T(it, Type.small, c.bad) }
             asking?.let { o ->
                 // The words stay until the desk has them.
-                Prompt(o.ask.orEmpty(), status.busy, onSubmit = { line ->
+                Prompt("${card.uuid} ${o.words}", o.ask.orEmpty(), status.busy, onSubmit = { line ->
                     acts.say(o.with(line), card.uuid) { went -> if (went) askingFor = null }
                 }, onCancel = { askingFor = null })
             }
