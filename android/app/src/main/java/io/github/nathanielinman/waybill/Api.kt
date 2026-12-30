@@ -44,12 +44,25 @@ class Ids(private val fresh: () -> String = { java.util.UUID.randomUUID().toStri
     /**
      * An answer about a card moves it on: the same words said to it later
      * mean it again ("start", "stop", "start"), so none of its ids is kept.
-     * A visit is only ever added: until it is answered, saying it again is
-     * the same one.
      */
     fun answered(text: String, card: String?) {
         waiting.remove(text to card)
-        if (card != null) waiting.keys.removeAll { (said, about) -> about == card && !said.startsWith("visit ") }
+        if (card != null) moved { it == card }
+    }
+
+    /** The same for the cards the desk shows [changed], by whoever's hand. */
+    fun moved(changed: (String) -> Boolean) {
+        waiting.keys.removeAll { (said, about) -> about != null && !adds(said) && changed(about) }
+    }
+
+    /**
+     * Words that only ever add, a visit or a task: until they are answered,
+     * saying them again is the same one.
+     */
+    private fun adds(said: String) = said.trimStart().substringBefore(' ').lowercase() in ADDS
+
+    private companion object {
+        val ADDS = setOf("visit", "log", "say", "new", "add")
     }
 }
 

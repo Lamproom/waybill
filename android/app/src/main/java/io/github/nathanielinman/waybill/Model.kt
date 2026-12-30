@@ -66,6 +66,8 @@ class Model(app: Application) : AndroidViewModel(app) {
             try {
                 val screen = api.ask { screen(after) }
                 if (screen.version != after) {
+                    val before = _state.value.screen
+                    ids.moved { uuid -> before?.card(uuid) != screen.card(uuid) }
                     readAt = SystemClock.elapsedRealtime()
                     deskTime = screen.snapshot.now
                     _state.update { st ->
