@@ -148,7 +148,12 @@ does closing any of the database's files, or two readers would wake each
 other forever on an idle list. The files are watched before the first read,
 so a write during it is not missed. So is the taskrc, which says where the
 list is (`load::Folders`): when it or the config changes, or a read has
-failed, the folders are looked up and watched anew. The drawer reads every
+failed, the folders are looked up and watched anew. Some moves nothing
+announces: the folder is a link that now points elsewhere, a disk was mounted
+over it, or a file the taskrc includes names another. Each reader looks for
+those once a minute (the folder's device and inode, and each settings file's
+time and size) and asks Taskwarrior again only when one has changed. The
+drawer reads every
 minute only while it is open (bar-anchor's `Drawer::every`); closed, it notes
 that the list changed and reads when it next opens.
 

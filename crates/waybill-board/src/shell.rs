@@ -52,9 +52,15 @@ pub enum Msg {
     Toggle(Option<bar_anchor::Anchor>),
     /// Open the drawer at this anchor, if it is not open (the drawer only).
     Show(Option<bar_anchor::Anchor>),
-    /// Where the live list is: what writes to it, the folders to watch, and
-    /// who to tell once they are watched. Handled before either face sees it.
-    Place(Option<Arc<Desk>>, Vec<std::path::PathBuf>, mpsc::Sender<()>),
+    /// Where the live list is: what writes to it, the folders to watch, the
+    /// taskrc that names them, and who to tell once they are watched. Handled
+    /// before either face sees it.
+    Place(
+        Option<Arc<Desk>>,
+        Vec<std::path::PathBuf>,
+        std::path::PathBuf,
+        mpsc::Sender<()>,
+    ),
     /// Another app's drawer opened: close this one (the drawer only).
     OtherDrawerOpened,
 }

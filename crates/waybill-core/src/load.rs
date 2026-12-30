@@ -445,12 +445,37 @@ pub fn taskrc(cfg: &Config) -> PathBuf {
 
 /// Where the list is: its folder and the notes beside it. Taskwarrior is
 /// asked once, and again (`follow`) when its settings changed or the folder
-/// has gone, so a screen that runs for days goes where the list goes.
+/// has gone or is another one, so a screen that runs for days goes where the
+/// list goes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Folders {
     pub data: Option<PathBuf>,
     pub notes: Option<PathBuf>,
-    settings: Option<(SystemTime, u64)>,
+    /// Which folder `data` was: a link can be pointed elsewhere and a disk
+    /// mounted over it, under the same name.
+    which: Option<FolderId>,
+    settings: Vec<Setting>,
+}
+
+/// A file Taskwarrior reads its settings from: when it was last changed,
+/// and its size.
+type Setting = (PathBuf, Option<(SystemTime, u64)>);
+
+#[cfg(unix)]
+type FolderId = (u64, u64);
+#[cfg(not(unix))]
+type FolderId = PathBuf;
+
+/// What tells one folder from another of the same name.
+fn folder_id(dir: &Path) -> Option<FolderId> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(dir).ok().filter(|m| m.is_dir())?;
+        Some((m.dev(), m.ino()))
+    }
+    #[cfg(not(unix))]
+    std::fs::canonicalize(dir).ok().filter(|d| d.is_dir())
 }
 
 impl Folders {
@@ -460,6 +485,7 @@ impl Folders {
         let data = data_dir(cfg);
         let notes = notes_dir_from(cfg, data.as_deref());
         Folders {
+            which: data.as_deref().and_then(folder_id),
             data,
             notes,
             settings,
@@ -468,19 +494,47 @@ impl Folders {
 
     /// Says whether the list is somewhere else now.
     pub fn follow(&mut self, cfg: &Config) -> bool {
-        let there = self.data.as_ref().is_some_and(|d| d.is_dir());
+        let which = self.data.as_deref().and_then(folder_id);
+        let there = which.is_some() && which == self.which;
         if cfg.broken.is_some() || (there && self.settings == settings(cfg)) {
             return false;
         }
         let old = std::mem::replace(self, Folders::find(cfg));
-        (old.data, old.notes) != (self.data.clone(), self.notes.clone())
+        (&old.data, &old.notes, &old.which) != (&self.data, &self.notes, &self.which)
     }
 }
 
-/// When the taskrc was last changed, and its size.
-fn settings(cfg: &Config) -> Option<(SystemTime, u64)> {
-    let m = std::fs::metadata(taskrc(cfg)).ok()?;
-    Some((m.modified().ok()?, m.len()))
+/// The taskrc and the files it includes.
+fn settings(cfg: &Config) -> Vec<Setting> {
+    let mut files = vec![taskrc(cfg)];
+    let mut at = 0;
+    while let Some(file) = files.get(at).cloned() {
+        at += 1;
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        for line in text.lines() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            let Some(name) = line.strip_prefix("include ") else {
+                continue;
+            };
+            // `join` keeps an absolute path as it is.
+            let beside = file.parent().unwrap_or(Path::new(""));
+            let named = beside.join(crate::paths::expand(name.trim()));
+            if files.len() < 32 && !files.contains(&named) {
+                files.push(named);
+            }
+        }
+    }
+    let stamp = |f: &Path| {
+        let m = std::fs::metadata(f).ok()?;
+        Some((m.modified().ok()?, m.len()))
+    };
+    files
+        .into_iter()
+        .map(|f| {
+            let at = stamp(&f);
+            (f, at)
+        })
+        .collect()
 }
 
 /// A file that reading the list touches: SQLite's shared-memory index, or a

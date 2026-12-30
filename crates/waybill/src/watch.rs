@@ -89,7 +89,7 @@ impl ClaimWatch {
 /// sleeps, so what falls due by the clock is looked at against the clock at
 /// least this often.
 #[cfg(target_os = "linux")]
-const NAP: Duration = Duration::from_secs(60);
+pub const NAP: Duration = Duration::from_secs(60);
 
 /// Seconds until the next UTC hour boundary (at least 1).
 #[cfg(target_os = "linux")]

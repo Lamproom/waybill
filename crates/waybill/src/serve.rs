@@ -884,11 +884,13 @@ fn ignore_sigpipe() {
 struct Watch {
     dirs: Option<crate::watch::DirWatch>,
     at: Folders,
+    config: crate::watch::ConfigStamp,
 }
 
 #[cfg(target_os = "linux")]
 impl Watch {
     fn open(server: &Server) -> Watch {
+        let config = crate::watch::config_stamp();
         let (cfg, at) = server.config();
         let claims = match server.demo {
             true => vec![],
@@ -902,14 +904,19 @@ impl Watch {
             taskrc.as_deref(),
             false,
         );
-        Watch { dirs, at }
+        Watch { dirs, at, config }
+    }
+
+    /// Whether the config or the list is another one than it was opened on.
+    fn moved(&self, server: &Server) -> bool {
+        server.config().1 != self.at || crate::watch::config_stamp() != self.config
     }
 
     /// Opens it again when it is `stale` or the list is in another folder
     /// now: a config can name a new one, and Taskwarrior may only now be
     /// able to say where it is.
     fn follow(&mut self, server: &Server, stale: bool) {
-        if stale || server.config().1 != self.at {
+        if stale || self.moved(server) {
             *self = Watch::open(server);
         }
     }
@@ -987,6 +994,7 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
                         Some(crate::watch::ClaimWatch::snapshot(clock::now()))
                     };
                     let start_hour = clock::now().div_euclid(clock::HOUR);
+                    let mut settled = Instant::now();
                     let mut stale = false;
                     loop {
                         let now = clock::now();
@@ -1013,6 +1021,15 @@ pub fn run(demo: bool, listen: Option<&str>) -> anyhow::Result<()> {
                                 let (snap, _) = watcher.snap();
                                 if now.div_euclid(clock::HOUR) != start_hour || snap.outdated(now) {
                                     break;
+                                }
+                                // Nothing says that a link was pointed
+                                // elsewhere or that a disk was mounted over
+                                // the folder.
+                                if settled.elapsed() >= crate::watch::NAP {
+                                    settled = Instant::now();
+                                    if watch.moved(&watcher) {
+                                        break;
+                                    }
                                 }
                                 if let Some(cw) = claim_watch.as_mut()
                                     && cw.any_changed(now)

@@ -1158,5 +1158,23 @@ fn a_list_that_has_gone_is_not_an_empty_one() {
     std::fs::write(dir.join("taskrc"), rc.replace(&named(&data), &named(&new))).unwrap();
     assert!(at.follow(&desk.cfg));
     assert_eq!(at.data.as_ref(), Some(&new));
+
+    // Named by a file the taskrc includes.
+    let rest = rc.replace(&named(&data), "include where");
+    std::fs::write(dir.join("where"), named(&data)).unwrap();
+    std::fs::write(dir.join("taskrc"), rest).unwrap();
+    assert!(at.follow(&desk.cfg));
+    std::fs::write(dir.join("where"), named(&new)).unwrap();
+    assert!(at.follow(&desk.cfg));
+    assert_eq!(at.data.as_ref(), Some(&new));
+
+    // Another folder under the name it had: a link pointed elsewhere, or a
+    // disk mounted there.
+    std::fs::create_dir(&new).unwrap();
+    assert!(at.follow(&desk.cfg));
+    std::fs::rename(&new, dir.join("aside")).unwrap();
+    std::fs::create_dir(&new).unwrap();
+    assert!(at.follow(&desk.cfg));
+    assert!(!at.follow(&desk.cfg));
     let _ = std::fs::remove_dir_all(&dir);
 }

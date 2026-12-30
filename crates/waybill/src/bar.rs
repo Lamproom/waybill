@@ -3,6 +3,8 @@
 
 use std::io::Write;
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::time::Instant;
 use std::time::{Duration, SystemTime};
 use waybill_core::clock::{self, Zone};
 use waybill_core::config::Config;
@@ -72,6 +74,13 @@ impl Cached {
         self.at = Folders::find(&self.cfg);
         true
     }
+
+    /// Goes where the config and the list are now, and says whether either
+    /// is another one.
+    fn settle(&mut self) -> bool {
+        let new = self.reload_if_changed();
+        self.at.follow(&self.cfg) || new
+    }
 }
 
 /// Prints one JSON line whenever the lamp or its numbers change. Waybar
@@ -95,7 +104,7 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
     // one (a disk mounted over it), which nothing watches yet.
     let mut failed = false;
     loop {
-        if !demo && (cached.at.follow(&cached.cfg) || failed) {
+        if !demo && (cached.settle() || failed) {
             #[cfg(target_os = "linux")]
             {
                 watcher = cached.watch(demo);
@@ -143,6 +152,7 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
                 } else {
                     Some(crate::watch::ClaimWatch::snapshot(clock::now()))
                 };
+                let mut settled = Instant::now();
                 loop {
                     let now = clock::now();
                     let mut timeout = crate::watch::until_outdated(&_snap, now);
@@ -183,6 +193,15 @@ pub fn run(demo: bool) -> anyhow::Result<()> {
                             let now = clock::now();
                             if _snap.outdated(now) {
                                 break;
+                            }
+                            // Nothing says that a link was pointed elsewhere
+                            // or that a disk was mounted over the folder.
+                            if !demo && settled.elapsed() >= crate::watch::NAP {
+                                settled = Instant::now();
+                                if cached.settle() {
+                                    watcher = cached.watch(demo);
+                                    break;
+                                }
                             }
                             if let Some(cw) = claim_watch.as_mut()
                                 && cw.any_changed(now)

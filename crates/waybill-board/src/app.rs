@@ -48,9 +48,11 @@ For screenshots and checking a layout without a desktop:
 thread_local! {
     /// Held for the life of the process.
     static WATCHES: RefCell<Vec<gio::FileMonitor>> = const { RefCell::new(Vec::new()) };
-    /// The database's folder and the notes, replaced when the config names
-    /// others.
-    static FOLDERS: RefCell<Vec<(PathBuf, gio::FileMonitor)>> = const { RefCell::new(Vec::new()) };
+    /// The database's folder and the notes, and the files that say where
+    /// they are. Each set is replaced when the list may be somewhere else:
+    /// under the same name there can be another folder by then.
+    static FOLDERS: RefCell<Vec<gio::FileMonitor>> = const { RefCell::new(Vec::new()) };
+    static SETTINGS: RefCell<Vec<gio::FileMonitor>> = const { RefCell::new(Vec::new()) };
     /// Live `@wb_*` CSS provider reloaded when `theme.json` or config changes.
     static PALETTE_CSS: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
 }
@@ -120,19 +122,36 @@ fn watch_folder(path: &Path, on_change: Rc<dyn Fn()>) -> Option<gio::FileMonitor
     Some(m)
 }
 
+/// Lets go of a set of watches. Before the new ones are made, not after:
+/// GLib keeps one watch for each path, so a new monitor of a path that is
+/// still watched would go on watching the folder that was there before.
+fn let_go(set: &'static std::thread::LocalKey<RefCell<Vec<gio::FileMonitor>>>) {
+    for m in set.take() {
+        m.cancel();
+    }
+}
+
 /// Watches exactly these folders for changes to the list.
-fn watch_list(folders: Vec<PathBuf>, on_change: &Rc<dyn Fn()>) {
-    FOLDERS.with(|w| {
-        let mut w = w.borrow_mut();
-        w.retain(|(p, _)| folders.contains(p));
-        for path in folders {
-            if !w.iter().any(|(p, _)| *p == path)
-                && let Some(m) = watch_folder(&path, on_change.clone())
-            {
-                w.push((path, m));
-            }
-        }
-    });
+fn watch_list(folders: &[PathBuf], on_change: &Rc<dyn Fn()>) {
+    let_go(&FOLDERS);
+    FOLDERS.set(
+        folders
+            .iter()
+            .filter_map(|path| watch_folder(path, on_change.clone()))
+            .collect(),
+    );
+}
+
+/// Watches the config, the taskrc and the suite's theme.
+fn watch_settings(taskrc: Option<PathBuf>, on_change: &Rc<dyn Fn()>) {
+    let files = [waybill_core::paths::config_file()]
+        .into_iter()
+        .chain(taskrc)
+        .chain(bar_anchor::palette::theme_json_path())
+        .chain(bar_anchor::config::config_path());
+    let_go(&SETTINGS);
+    let on_change = on_change.clone();
+    SETTINGS.set(boot::watch_files(files, move || on_change()));
 }
 
 /// Watches `claim::dir()`, or its parent until the claims folder is created.
@@ -232,6 +251,11 @@ impl Place {
     }
 }
 
+/// How often the loader looks whether the list is where it was. Nothing says
+/// that a link was pointed elsewhere, that a disk was mounted over the
+/// folder, or that Taskwarrior can say again where the list is.
+const SETTLE: Duration = Duration::from_secs(60);
+
 /// Reads the task list, sends it, then waits to be woken: by a change to a
 /// watched file, an action, or a timer of the window's. A read's own touches
 /// on the database never wake it (`load::reader_file`).
@@ -251,7 +275,8 @@ fn loader(
                     // The folders are watched before the list is read, so a
                     // write between the two is heard.
                     let (done, watching) = mpsc::channel();
-                    let moved = Msg::Place(found.desk(), found.folders(), done);
+                    let taskrc = waybill_core::load::taskrc(&found.cfg);
+                    let moved = Msg::Place(found.desk(), found.folders(), taskrc, done);
                     if tx.send_blocking(moved).is_err() {
                         return;
                     }
@@ -280,8 +305,19 @@ fn loader(
         if tx.send_blocking(Msg::Snapshot(Box::new(snap))).is_err() {
             return;
         }
-        if matches!(source, Source::File(_)) || wake.recv().is_err() {
+        if matches!(source, Source::File(_)) {
             return;
+        }
+        loop {
+            match wake.recv_timeout(SETTLE) {
+                Ok(()) => break,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if place.as_ref().is_some_and(|p| Place::find(Some(p)) != *p) {
+                        break;
+                    }
+                }
+            }
         }
         // Let a burst of writes finish, then read once.
         std::thread::sleep(Duration::from_millis(350));
@@ -534,7 +570,14 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
             let _ = wake.send(());
         })
     };
-    let mut config_watch = vec![];
+    let restyle: Rc<dyn Fn()> = {
+        let (tx, on_change) = (tx.clone(), on_change.clone());
+        Rc::new(move || {
+            let _ = tx.send_blocking(Msg::Restyle);
+            // It may name another list, or load again after a typo.
+            on_change();
+        })
+    };
     let watching = shot.is_none();
     if watching {
         if matches!(source, Source::Live) {
@@ -542,18 +585,7 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
                 watch_claims(dir, on_change.clone());
             }
         }
-        let tx = tx.clone();
-        let on_change = on_change.clone();
-        let taskrc = waybill_core::load::taskrc(&Config::load().0);
-        let watched = [waybill_core::paths::config_file(), taskrc]
-            .into_iter()
-            .chain(bar_anchor::palette::theme_json_path())
-            .chain(bar_anchor::config::config_path());
-        config_watch = boot::watch_files(watched, move || {
-            let _ = tx.send_blocking(Msg::Restyle);
-            // It may name another list, or load again after a typo.
-            on_change();
-        });
+        watch_settings(None, &restyle);
     }
     let loader_tx = tx.clone();
     std::thread::spawn(move || {
@@ -571,11 +603,12 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
         shell.window.present();
     }
     let first = Cell::new(true);
-    boot::run_loop(rx, (drawers, config_watch), move |msg| {
+    boot::run_loop(rx, drawers, move |msg| {
         let msg = match msg {
-            Msg::Place(desk, folders, done) => {
+            Msg::Place(desk, folders, taskrc, done) => {
                 if watching {
-                    watch_list(folders, &on_change);
+                    watch_list(&folders, &on_change);
+                    watch_settings(Some(taskrc), &restyle);
                 }
                 match &face {
                     Face::Board(shell) => shell.set_desk(desk),
