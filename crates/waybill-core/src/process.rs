@@ -48,6 +48,10 @@ fn parse_stat(text: &str) -> Option<Stat> {
     let close = text.rfind(')')?;
     let comm = text.get(open + 1..close)?.to_string();
     let rest: Vec<&str> = text.get(close + 1..)?.split_whitespace().collect();
+    // Dead, and only waiting for its parent to notice.
+    if matches!(rest.first(), Some(&("Z" | "X" | "x"))) {
+        return None;
+    }
     // After the command: state, ppid, ... and starttime is the 22nd field.
     Some((
         comm,
@@ -265,6 +269,8 @@ mod tests {
             Some(("tmux: server (1)".into(), 1521404, 30545967))
         );
         assert_eq!(parse_stat("garbage"), None);
+        // Killed, and not yet waited for by its parent.
+        assert_eq!(parse_stat(&line.replacen(") S ", ") Z ", 1)), None);
     }
 
     #[test]

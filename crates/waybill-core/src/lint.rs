@@ -143,6 +143,14 @@ const DROP_WORDS: [&str; 18] = [
     "closed without",
 ];
 
+/// Whether `line` holds `words` as whole words: "smooth" is not "moot".
+fn says(line: &str, words: &str) -> bool {
+    line.match_indices(words).any(|(at, _)| {
+        let inside = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+        !inside(line[..at].chars().next_back()) && !inside(line[at + words.len()..].chars().next())
+    })
+}
+
 /// How far back `done-as-drop` looks: long enough to catch a slip, short
 /// enough that the backfill's leftovers stay quiet.
 pub const DROP_LOOKBACK: i64 = 14 * crate::clock::DAY;
@@ -156,7 +164,7 @@ pub fn closes(tasks: &[Task], now: i64) -> Vec<Finding> {
         .filter(|t| t.end.is_some_and(|e| e >= now - DROP_LOOKBACK))
         .filter_map(|t| {
             let line = t.annotations.last()?.description.to_lowercase().replace('\u{2019}', "'");
-            let word = DROP_WORDS.iter().find(|w| line.contains(*w))?;
+            let word = DROP_WORDS.iter().find(|w| says(&line, w))?;
             Some(Finding {
                 uuid: t.uuid.clone(),
                 title: t.description.clone(),
@@ -224,6 +232,14 @@ pub fn check(tasks: &[Task], cfg: &Config) -> Vec<Finding> {
 mod tests {
     use super::*;
     use crate::model::tests::{NOW, task};
+
+    #[test]
+    fn a_drop_word_inside_another_word_is_not_one() {
+        assert!(says("now moot, see the other card", "moot"));
+        assert!(says("moot", "moot"));
+        assert!(!says("smoothed the camera follow", "moot"));
+        assert!(!says("dropped into the pit", "dropped in"));
+    }
 
     #[test]
     fn a_decision_without_a_pick_is_caught() {

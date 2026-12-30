@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Once;
 use waybill_core::act::{self, Change, NewTask};
-use waybill_core::agent::{self, Ask, Desk};
+use waybill_core::agent::{self, Ask, Desk, NoteEdit};
 use waybill_core::claim::{self, Claim, HoldState};
 use waybill_core::clock::{self, Zone};
 use waybill_core::config::Config;
@@ -13,8 +13,8 @@ use waybill_core::model::{Card, Kind, Lane, Outcome};
 use waybill_core::say::{self, Action};
 
 /// A throwaway folder for one test, or `None` without Taskwarrior 3 to test
-/// against. CI installs it everywhere but Windows, so a skip there is a
-/// failure: a test nobody runs looks just like one that passes.
+/// against. The builder image the pre-push checks run in has it, so a skip
+/// there is a failure: a test nobody runs looks just like one that passes.
 fn scratch(name: &str) -> Option<PathBuf> {
     static RUNTIME: Once = Once::new();
     RUNTIME.call_once(|| {
@@ -30,8 +30,8 @@ fn scratch(name: &str) -> Option<PathBuf> {
         .is_ok_and(|o| o.stdout.starts_with(b"3"));
     if !three {
         assert!(
-            cfg!(windows) || std::env::var_os("CI").is_none(),
-            "CI needs Taskwarrior 3 for this test"
+            cfg!(windows) || std::env::var_os("LAMPROOM_BUILDER").is_none(),
+            "the builder image needs Taskwarrior 3 for this test"
         );
         eprintln!("skipped: no Taskwarrior 3");
         return None;
@@ -992,6 +992,11 @@ fn bootstrapped_default_taskrc_works_with_taskwarrior() {
     assert!(waybill_core::load::write_default_taskrc(&rc, &data).unwrap());
     let mut cfg = Config::default();
     cfg.task.command = format!("task rc:{}", rc.display());
+    // What Waybill runs once it has written a taskrc, to make the list.
+    let first = std::process::Command::new("task")
+        .args([&format!("rc:{}", rc.display()), "_version"])
+        .output();
+    assert!(first.unwrap().status.success());
     assert!(waybill_core::load::export_bar(&cfg).unwrap().is_empty());
     let checks = waybill_core::doctor::taskwarrior(&cfg);
     assert!(
@@ -1010,5 +1015,120 @@ fn bootstrapped_default_taskrc_works_with_taskwarrior() {
     )
     .unwrap();
     act::drop_task(&cfg, &uuid, Outcome::Wont, None, false).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_note_that_cannot_be_read_is_not_written_over() {
+    let Some(dir) = scratch("unreadable") else {
+        return;
+    };
+    let desk = full(&dir);
+    let now = clock::now();
+    let asked = agent::ask_new(
+        &desk,
+        NewTask {
+            title: "Pick the store".into(),
+            ..Default::default()
+        },
+        &pick("Redis", "Memcached"),
+    )
+    .unwrap();
+    let path = act::note_path(desk.notes.as_ref().unwrap(), &asked.uuid);
+    let old = b"# Pick the store\n\nTwo days of findings. \xff\n".to_vec();
+    std::fs::write(&path, &old).unwrap();
+    let u = &asked.uuid;
+    let refused = "left as it is";
+    says(
+        agent::note(&desk, u, NoteEdit::Append("More."), now),
+        refused,
+    );
+    says(agent::note(&desk, u, NoteEdit::Set("New."), now), refused);
+    says(agent::rule(&desk, u, "Redis", now), refused);
+    says(agent::ask_about(&desk, u, &pick("A", "B"), now), refused);
+    assert_eq!(std::fs::read(&path).unwrap(), old);
+    let c = card(&desk, u);
+    assert!(c.decision && c.visits.is_empty(), "nothing half written");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn names_taskwarrior_would_work_out_are_stored_as_typed() {
+    let Some(dir) = scratch("worked-out") else {
+        return;
+    };
+    let desk = full(&dir);
+    let plain = file(&desk, "Menu", &[]);
+    act::start(&desk.cfg, &plain).unwrap();
+    for name in [
+        "end-card",
+        "id-tool",
+        "start-screen",
+        "status-bar",
+        "system.os",
+    ] {
+        let changes = [Change::Project(name.into()), Change::Ref(name.into())];
+        act::modify(&desk.cfg, &plain, &changes).unwrap();
+        let new = act::add(
+            &desk.cfg,
+            &NewTask {
+                title: "\"New\"".into(),
+                project: Some(name.into()),
+                reference: Some(name.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for (uuid, title) in [(&plain, "Menu"), (&new, "\"New\"")] {
+            let c = card(&desk, uuid);
+            assert_eq!(
+                (c.title.as_str(), c.project.as_str(), c.reference.as_deref()),
+                (title, name, Some(name))
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_question_asked_twice_is_overturned_where_the_option_is() {
+    let Some(dir) = scratch("twice") else { return };
+    let desk = full(&dir);
+    let now = clock::now();
+    let u = file(&desk, "Wire the store", &[]);
+    let fork = |p: &str, o: &str| agent::heads_up(&desk, &u, "Which store", &pick(p, o), now);
+    fork("Redis", "Memcached").unwrap();
+    fork("Postgres (pick)", "SQLite :: in memory").unwrap();
+    let o = agent::overturn(&desk, &u, "SQLite :: in memory", now).unwrap();
+    assert_eq!(
+        (o.was.as_str(), o.now.as_str()),
+        ("Postgres", "SQLite :: in memory")
+    );
+    let waiting = card(&desk, &u).heads_ups;
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].pick, "Redis");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Taskwarrior makes an empty list wherever it finds none, so a disk that is
+/// not mounted used to read as "nothing waits on you".
+#[test]
+fn a_list_that_has_gone_is_not_an_empty_one() {
+    let Some(dir) = scratch("gone") else { return };
+    let desk = full(&dir);
+    file(&desk, "Pick the database", &["me", "decision"]);
+    let data = dir.join("data");
+    assert_eq!(waybill_core::load::data_dir(&desk.cfg), Some(data.clone()));
+    std::fs::rename(&data, dir.join("elsewhere")).unwrap();
+    let snap = desk.snapshot_light(clock::now());
+    says(snap.map(|s| s.cards.len()), "no task list");
+    let now = clock::now();
+    let board = waybill_core::load::snapshot(&desk.cfg, desk.notes.as_deref(), now, desk.zone);
+    assert!(board.error.is_some());
+    // Where it was is still known, so it can be watched for.
+    assert_eq!(waybill_core::load::data_dir(&desk.cfg), Some(data.clone()));
+    assert!(!data.exists(), "looking made one");
+    std::fs::rename(dir.join("elsewhere"), &data).unwrap();
+    assert_eq!(desk.snapshot_light(now).unwrap().cards.len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }

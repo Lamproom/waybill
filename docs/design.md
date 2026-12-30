@@ -532,8 +532,11 @@ task the user started at a screen has its claim in
 The session's process is the nearest agent above the `waybill` command
 (`claude`, `codex` and the like), else the nearest ancestor that is not a
 shell or a wrapper (`bash`, `env`, `timeout`, `bwrap`, `lowprio` and the
-like; on Windows also `cmd`, `powershell`, `pwsh` and `conhost`). The
-branch is read from `.git/HEAD`, following a worktree's `.git` file.
+like; on Windows also `cmd`, `powershell`, `pwsh` and `conhost`). A
+service manager (`systemd`, `init`, `launchd`) ends the search: it outlives
+every session it starts, so a chain that reaches one unnamed has no process,
+and its claim is judged by its last touch. The branch is read from
+`.git/HEAD`, following a worktree's `.git` file.
 
 On Windows the claims live in `%LOCALAPPDATA%\waybill\run\claims`, which a
 reboot does not empty; a claim there is judged by its process, which a
@@ -543,7 +546,7 @@ A started card is one of three things:
 
 | State | When |
 |---|---|
-| **Held** | Its claim's process is alive (same pid, same start time), or the user started it at a screen, which holds until they stop it. A claim whose process cannot be looked up (none was found, or it is in another pid namespace) is alive for 12 hours after its last touch. |
+| **Held** | Its claim's process is alive (same pid, same start time, and not a zombie), or the user started it at a screen, which holds until they stop it. A claim whose process cannot be looked up (none was found, or it is in another pid namespace) is alive for 12 hours after its last touch. |
 | **Unclaimed** | It has no claim and was started since the machine booted: started by hand, or by a session that does not use Waybill. |
 | **Stale** | Its claim is dead, or it has no claim and was started before the boot. |
 
@@ -567,7 +570,9 @@ they return.
 1. Every stale start that is not the user's is stopped and annotated
    ("stopped: the session that started it is gone (...); check its repo for
    leftover work before resuming"), and its claim removed. They come back as
-   `cleared`. The user's own starts are never stopped for them.
+   `cleared`. The user's own starts are never stopped for them, and neither
+   is one this same session took before it was restarted: its claim moves to
+   the new process.
 2. Started tasks with no visit and no start in the last 12 hours come back
    as `long_running`, untouched: a long session can still own one.
 3. The pick is the first card of the Ready lane (highest urgency) that
@@ -585,7 +590,8 @@ they return.
 A task that was just cleared is not picked in the same call: somebody should
 look at its repo first.
 
-`--peek` does all of that without changing anything.
+`--peek` says what it would do ("Would stop an abandoned start") and changes
+nothing.
 
 **`start`** claims a named task. One a live session holds is refused unless
 `--take` is given, which logs "taken over by another session".
@@ -617,6 +623,7 @@ taken, so an ask carries that **pick**: `--pick O` (with `--why TEXT`) puts
 O first in the list, marked `(pick)`, with a `Why:` line under the list.
 A choice that really needs the user's judgment says so instead with `--open
 --why TEXT`, written as an `Open:` line. An ask with neither is refused.
+That line ends the list: bullets added under it later are not options.
 
 ```markdown
 ## Options
@@ -651,6 +658,12 @@ and returns; the agent keeps working on O.
 
 Why: the ledger already rounds that way.
 ```
+
+Its options are the first run of bullets in the section, and the first one
+marked `(pick)` is the pick. Whatever else is added under it later (progress,
+a list, a code block) is not part of it. A line that starts with "Kept",
+"Overturned" or "Settled" and a date closes it; Waybill writes that line
+right under the options and the why.
 
 A heads-up blocks nothing and does not light the lamp. Each read fills in
 `heads_ups` on tagged cards: the ones with no closing line, filed in the
@@ -692,7 +705,9 @@ change is judged on its own field (`lint::change`), so a card that already
 breaks a rule elsewhere can still be edited; `--force` skips the check. It
 logs a visit, "edited: priority H, +bug", and touches the claim. A title goes
 to Taskwarrior after `--`, so words like `+bug` or `project:x` in it stay
-words.
+words. Taskwarrior works out a project or marker that holds one of its field
+names (`end-card` would be filed as "-card"), so those are set through
+`task import`, word for word.
 
 ### Note
 
@@ -702,7 +717,9 @@ TEXT` adds a section to its end. A note that does not open with a heading
 gets the card title as one, as `add` does. `--set` refuses to drop what
 still waits on the user: an open heads-up, or an open decision's options.
 Writing touches the claim but logs
-no visit: the note is the state, visits are the history.
+no visit: the note is the state, visits are the history. A note that is
+there but can't be read as text is never written over: every command that
+would add to it stops before it changes anything.
 
 ### Find
 
@@ -722,8 +739,8 @@ tag or one of `lint.tags`), `no-project`, `project-unknown` (when
 allowed). It flags `ask-no-pick` on an open decision whose note
 neither marks a pick nor says `Open:` why. It also reads the closing line of every task closed as done in
 the last 14 days and flags `done-as-drop` when it reads like a drop
-("superseded", "won't do", "already fixed", "duplicate of" and the like),
-naming the `waybill drop` that fixes it. `waybill add` and `waybill ask` hold a new task to the same
+("superseded", "won't do", "already fixed", "duplicate of" and the like, as
+whole words), naming the `waybill drop` that fixes it. `waybill add` and `waybill ask` hold a new task to the same
 rules (`lint::new_task`) and refuse it unless `--force` is given. The board's
 own add form does not: the person typing there decides.
 

@@ -129,6 +129,7 @@ pub const PICK_MARK: &str = "(pick)";
 /// ```
 ///
 /// A question with no pick says so with `Open: <why>` in place of `Why:`.
+/// Either line ends the list: bullets under it were added later.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Choices {
     /// The options, without the pick's mark.
@@ -152,7 +153,9 @@ pub fn choices(md: &str) -> Choices {
                     out = Choices::default();
                 }
             }
-            Block::Bullet { text, depth: 0, .. } if inside => {
+            Block::Bullet { text, depth: 0, .. }
+                if inside && out.why.is_none() && out.open.is_none() =>
+            {
                 let text = text.trim();
                 match text.strip_suffix(PICK_MARK) {
                     Some(o) if out.pick.is_none() => {
@@ -163,7 +166,7 @@ pub fn choices(md: &str) -> Choices {
                     None => out.options.push(text.to_string()),
                 }
             }
-            Block::Para(p) if inside => {
+            Block::Para(p) if inside && out.why.is_none() && out.open.is_none() => {
                 let p = p.trim();
                 let after = |word: &str| {
                     p.get(..word.len())
@@ -198,7 +201,9 @@ pub const WENT_AHEAD: &str = "## Went ahead ";
 /// Why: the ledger already rounds that way.
 /// ```
 ///
-/// A line that starts `Kept`, `Overturned` or `Settled` closes it.
+/// A line that says `Kept`, `Overturned` or `Settled` and a date closes it.
+/// Its options are the first run of bullets: whatever else the section holds
+/// was added later, and is not part of it.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HeadsUp {
     pub question: String,
@@ -226,51 +231,112 @@ impl HeadsUp {
     }
 }
 
-/// The words a closing line starts with.
-const CLOSERS: [&str; 3] = ["Kept", "Overturned", "Settled"];
+/// The words a closing line starts with, before its date.
+const CLOSERS: [&str; 3] = ["Kept ", "Overturned ", "Settled "];
 
-/// Every heads-up in a note, in order.
-pub fn heads_ups(md: &str) -> Vec<HeadsUp> {
-    let mut out: Vec<HeadsUp> = Vec::new();
-    let mut inside = false;
-    for line in md.lines() {
+/// `Kept 2026-11-30.` closes a heads-up; "Kept the old endpoint" is prose.
+fn closing(line: &str) -> bool {
+    let dated = |rest: &str| {
+        rest.len() >= 10
+            && rest.bytes().take(10).enumerate().all(|(i, b)| match i {
+                4 | 7 => b == b'-',
+                _ => b.is_ascii_digit(),
+            })
+    };
+    CLOSERS
+        .iter()
+        .any(|c| line.strip_prefix(c).is_some_and(dated))
+}
+
+/// Whether a line opens a section of its own.
+fn heading(line: &str) -> bool {
+    let hashes = line.bytes().take_while(|b| *b == b'#').count();
+    (1..=6).contains(&hashes) && line[hashes..].starts_with(' ')
+}
+
+/// Every heads-up in a note, in order, each with the number of the line
+/// after its own last one (its options and `Why:`), where a closing line
+/// goes.
+fn forks(lines: &[&str]) -> Vec<(HeadsUp, usize)> {
+    /// Where in a section a line is.
+    #[derive(PartialEq)]
+    enum At {
+        Outside,
+        Before,
+        Options,
+        After,
+    }
+    let mut out: Vec<(HeadsUp, usize)> = Vec::new();
+    let (mut at, mut code) = (At::Outside, false);
+    for (i, line) in lines.iter().enumerate() {
+        if line.trim_start().starts_with("```") {
+            code = !code;
+            if at == At::Options {
+                at = At::After;
+            }
+            continue;
+        }
+        if code {
+            continue;
+        }
         if let Some(rest) = line.strip_prefix(WENT_AHEAD) {
             let (date, question) = rest.split_once(':').unwrap_or(("", rest));
-            out.push(HeadsUp {
+            let h = HeadsUp {
                 question: question.trim().to_string(),
                 date: date.trim().to_string(),
                 pick: String::new(),
                 options: Vec::new(),
                 why: None,
                 closed: None,
-            });
-            inside = true;
+            };
+            out.push((h, i + 1));
+            at = At::Before;
             continue;
         }
-        if line.starts_with('#') {
-            inside = false;
-            continue;
+        if heading(line) {
+            at = At::Outside;
         }
-        let Some(h) = out.last_mut().filter(|_| inside) else {
+        let Some((h, end)) = out.last_mut().filter(|_| at != At::Outside) else {
             continue;
         };
         let t = line.trim();
-        if let Some(o) = t.strip_prefix("- ") {
-            match o.trim().strip_suffix(PICK_MARK) {
-                Some(p) => {
-                    h.pick = p.trim().to_string();
-                    h.options.insert(0, p.trim().to_string());
+        if let Some(o) = line.strip_prefix("- ").filter(|_| at != At::After) {
+            at = At::Options;
+            *end = i + 1;
+            match o.trim().strip_suffix(PICK_MARK).map(str::trim) {
+                // The first one marked is the agent's.
+                Some(p) if h.pick.is_empty() => {
+                    h.pick = p.to_string();
+                    h.options.insert(0, p.to_string());
                 }
+                Some(p) => h.options.push(p.to_string()),
                 None => h.options.push(o.trim().to_string()),
             }
-        } else if let Some(w) = t.strip_prefix("Why:") {
+            continue;
+        }
+        if at == At::Options {
+            // An indented line belongs to the option above it.
+            if !t.is_empty() && line.starts_with(' ') {
+                *end = i + 1;
+                continue;
+            }
+            at = At::After;
+        }
+        if let Some(w) = t.strip_prefix("Why:").filter(|_| h.why.is_none()) {
             h.why = Some(w.trim().to_string());
-        } else if CLOSERS.iter().any(|c| t.starts_with(c)) {
+            *end = i + 1;
+        } else if closing(t) && h.closed.is_none() {
             h.closed = Some(t.to_string());
         }
     }
-    out.retain(|h| !h.pick.is_empty());
+    out.retain(|(h, _)| !h.pick.is_empty());
     out
+}
+
+/// Every heads-up in a note, in order.
+pub fn heads_ups(md: &str) -> Vec<HeadsUp> {
+    let lines: Vec<&str> = md.lines().collect();
+    forks(&lines).into_iter().map(|(h, _)| h).collect()
 }
 
 /// A heads-up's section, ready to append to a note.
@@ -298,40 +364,22 @@ pub fn heads_up_section(
     out
 }
 
-/// Closes the first open heads-up on `question` with `line` ("Kept
-/// 2026-11-30."), written at the end of its section. `None` when no open
-/// heads-up asks that.
-pub fn close_heads_up(md: &str, question: &str, line: &str) -> Option<String> {
+/// Closes the first open heads-up that says what `h` does with `line`
+/// ("Kept 2026-11-30."), written under its options and why. `None` when none
+/// in the note is it.
+pub fn close_heads_up(md: &str, h: &HeadsUp, line: &str) -> Option<String> {
     let lines: Vec<&str> = md.lines().collect();
-    let mut start = None;
-    for (i, l) in lines.iter().enumerate() {
-        if let Some(rest) = l.strip_prefix(WENT_AHEAD) {
-            let q = rest.split_once(':').map(|(_, q)| q).unwrap_or(rest).trim();
-            let end = lines[i + 1..]
-                .iter()
-                .position(|x| x.starts_with('#'))
-                .map_or(lines.len(), |p| i + 1 + p);
-            let closed = lines[i + 1..end]
-                .iter()
-                .any(|x| CLOSERS.iter().any(|c| x.trim().starts_with(c)));
-            if q == question.trim() && !closed {
-                start = Some(end);
-                break;
-            }
-        }
+    let (_, end) = forks(&lines)
+        .into_iter()
+        .find(|(x, _)| x.closed.is_none() && x == h)?;
+    let mut body = lines[..end].to_vec();
+    body.extend(["", line.trim()]);
+    let rest = &lines[end..];
+    if rest.first().is_some_and(|l| !l.trim().is_empty()) {
+        body.push("");
     }
-    let end = start?;
-    let mut body: Vec<String> = lines[..end].iter().map(|s| s.to_string()).collect();
-    while body.last().is_some_and(|l| l.trim().is_empty()) {
-        body.pop();
-    }
-    body.push(String::new());
-    body.push(line.trim().to_string());
-    if end < lines.len() {
-        body.push(String::new());
-        body.extend(lines[end..].iter().map(|s| s.to_string()));
-    }
-    Some(body.join("\n") + "\n")
+    body.extend(rest);
+    Some(body.join("\n").trim_end().to_string() + "\n")
 }
 
 /// The choices a decision offers: the bullets under an "Options" heading.
@@ -451,16 +499,52 @@ mod tests {
             "a heads-up is not a decision's options"
         );
 
-        let kept = close_heads_up(&md, "Pick the rounding rule", "Kept 2026-11-30.").unwrap();
+        let kept = close_heads_up(&md, &h[0], "Kept 2026-11-30.").unwrap();
         assert_eq!(
             heads_ups(&kept)[0].closed.as_deref(),
             Some("Kept 2026-11-30.")
         );
         assert!(kept.contains("## Later\n\nmore"), "{kept}");
         assert!(
-            close_heads_up(&kept, "Pick the rounding rule", "Kept again.").is_none(),
+            close_heads_up(&kept, &h[0], "Kept 2026-12-01.").is_none(),
             "a closed heads-up stays closed"
         );
+    }
+
+    #[test]
+    fn what_is_added_under_a_heads_up_is_not_part_of_it() {
+        let fork = heads_up_section(
+            "2026-11-29",
+            "Pick the rounding rule",
+            "Half to even",
+            &["Odd cent".into()],
+            None,
+        );
+        for added in [
+            "Progress:\n- Ported the tables\n",
+            "- Ported the tables\n",
+            "Kept the old endpoint for now.\n",
+            "```sh\n# first the deps\nmake deps\n```\n",
+            "```\nKept 2026-11-30.\nnever closed",
+        ] {
+            let md = format!("{fork}\n{added}\n## Later\n\n- not one\n");
+            let h = heads_ups(&md);
+            assert_eq!(h.len(), 1, "{added}");
+            assert_eq!(h[0].options, ["Half to even", "Odd cent"], "{added}");
+            assert_eq!(h[0].closed, None, "{added}");
+            let kept = close_heads_up(&md, &h[0], "Kept 2026-11-30.").unwrap();
+            assert!(kept.contains(added.trim_end()), "{kept}");
+            assert!(heads_ups(&kept)[0].closed.is_some(), "{kept}");
+        }
+        // Two marked: the agent's pick is the one written first.
+        let twice = "## Went ahead 2026-11-29: Q\n\n- A (pick)\n- A, but longer (pick)\n- B\n";
+        let h = &heads_ups(twice)[0];
+        assert_eq!(h.pick, "A");
+        assert_eq!(h.options, ["A", "A, but longer", "B"]);
+        // A decision's list ends at its why, the same way.
+        let c = choices("## Options\n\n- A (pick)\n- B\n\nWhy: x.\n\nProgress:\n- C\n\nWhy: y.\n");
+        assert_eq!(c.options, ["A", "B"]);
+        assert_eq!(c.why.as_deref(), Some("x."));
     }
 
     #[test]

@@ -174,6 +174,10 @@ const WRAPPERS: [&str; 33] = [
     "broker",
 ];
 
+/// Where a chain of processes ends: these start sessions and hold none, and
+/// live as long as the machine or the login does.
+const ROOTS: [&str; 3] = ["systemd", "init", "launchd"];
+
 /// Windows shells and launchers, which pass a command along the same way.
 #[cfg(windows)]
 const WINDOWS_WRAPPERS: [&str; 4] = ["cmd", "powershell", "pwsh", "conhost"];
@@ -209,11 +213,16 @@ pub fn holder() -> Option<(i32, u64, String)> {
 /// The session in a chain of processes, the nearest first.
 fn pick_holder(chain: Vec<(i32, u64, String)>) -> Option<(i32, u64, String)> {
     let agent = |comm: &str| AGENTS.iter().any(|a| a.eq_ignore_ascii_case(comm));
+    let end = chain
+        .iter()
+        .position(|(_, _, comm)| ROOTS.contains(&comm.as_str()))
+        .unwrap_or(chain.len());
+    let chain = &chain[..end];
     let at = chain
         .iter()
         .position(|(_, _, comm)| agent(comm))
         .or_else(|| chain.iter().position(|(_, _, comm)| !wrapper(comm)))?;
-    chain.into_iter().nth(at)
+    chain.get(at).cloned()
 }
 
 /// The branch checked out at `dir`, read from `.git` without running git.
@@ -252,6 +261,11 @@ fn session() -> String {
     .iter()
     .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
     .unwrap_or_default()
+}
+
+/// Whether `name` is the session this runs in.
+pub fn mine(name: &str) -> bool {
+    !name.is_empty() && name == session()
 }
 
 /// Claims `uuid` for the session that ran this command.
@@ -499,6 +513,12 @@ mod tests {
             Some("python3")
         );
         assert_eq!(chain(&["bash", "bwrap"]), None);
+        // A service manager outlives every session it starts.
+        assert_eq!(chain(&["bash", "systemd"]), None);
+        assert_eq!(
+            chain(&["bash", "claude", "systemd"]).as_deref(),
+            Some("claude")
+        );
     }
 
     #[test]

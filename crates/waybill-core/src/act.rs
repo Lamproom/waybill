@@ -109,16 +109,22 @@ fn exact(
     crate::load::run_with(c, &serde_json::to_string(&[task])?).map(drop)
 }
 
-fn exact_title(cfg: &Config, uuid: &str, title: &str) -> anyhow::Result<()> {
+/// Sets fields of one task to text, word for word.
+fn exact_fields(cfg: &Config, uuid: &str, fields: &[(&str, String)]) -> anyhow::Result<()> {
+    if fields.is_empty() {
+        return Ok(());
+    }
     exact(cfg, uuid, |t| {
-        t["description"] = title.into();
+        for (name, text) in fields {
+            t[*name] = text.as_str().into();
+        }
         Some(())
     })
 }
 
 /// Names Taskwarrior reads as "this task's field" in an attribute's value:
 /// `project:status` would file the task under "pending".
-const FIELDS: [&str; 24] = [
+const FIELDS: [&str; 28] = [
     "id",
     "uuid",
     "status",
@@ -143,10 +149,25 @@ const FIELDS: [&str; 24] = [
     "ref",
     "resolution",
     "dupof",
+    "last",
+    "imask",
+    "rtype",
+    "template",
 ];
 
 fn field_name(v: &str) -> bool {
     FIELDS.contains(&v.split('.').next().unwrap_or(v))
+}
+
+/// Whether Taskwarrior would work `v` out rather than store it. A field's
+/// name between other marks is that field in a sum, so `project:end-card`
+/// files the task under "-card", and `system.os` is what it says. Such a
+/// value is set through [`exact`] instead.
+fn worked_out(v: &str) -> bool {
+    let root = v.split_once('.').map_or("", |(root, _)| root);
+    matches!(root, "tw" | "rc" | "system" | "context")
+        || v.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|w| FIELDS.contains(&w))
 }
 
 /// `8-4-4-4-12` hex digits.
@@ -204,16 +225,18 @@ pub const REF_FIELD: [&str; 1] = ["uda.ref.type=string"];
 
 /// Refuses a write of fields the taskrc does not define.
 fn fields_ready(cfg: &Config, fields: &[&str], what: &str) -> anyhow::Result<()> {
-    for line in fields {
-        let (key, want) = line.split_once('=').unwrap_or((line, ""));
-        let mut c = crate::load::command(cfg)?;
-        c.args(["_get", &format!("rc.{key}")]);
-        if crate::load::run(c)?.trim() != want {
-            bail!(
-                "the taskrc does not define the fields {what} writes; add {} (waybill doctor checks them)",
-                fields.join(" and ")
-            );
-        }
+    let pairs: Vec<(&str, &str)> = fields.iter().filter_map(|l| l.split_once('=')).collect();
+    let mut c = crate::load::command(cfg)?;
+    c.arg("_get");
+    c.args(pairs.iter().map(|(key, _)| format!("rc.{key}")));
+    // One line with every value; a missing one leaves its place empty.
+    let got = crate::load::run(c)?;
+    let want: Vec<&str> = pairs.iter().map(|(_, want)| *want).collect();
+    if got.trim_end_matches(['\n', '\r']) != want.join(" ") {
+        bail!(
+            "the taskrc does not define the fields {what} writes; add {} (waybill doctor checks them)",
+            fields.join(" and ")
+        );
     }
     Ok(())
 }
@@ -326,6 +349,11 @@ impl Change {
     }
 }
 
+/// Refuses changes `modify` would, before anything else is written.
+pub fn check(changes: &[Change]) -> anyhow::Result<()> {
+    changes.iter().try_for_each(|c| c.arg().map(drop))
+}
+
 /// Whether `p` can name a new task's project: one word.
 pub fn project_word(p: &str) -> anyhow::Result<()> {
     Change::Project(p.trim().to_string()).arg().map(drop)
@@ -357,11 +385,14 @@ pub fn modify(cfg: &Config, uuid: &str, changes: &[Change]) -> anyhow::Result<()
     if changes.is_empty() {
         return Ok(());
     }
-    let (mut args, mut title) = (Vec::new(), None);
+    let (mut args, mut title, mut exactly) = (Vec::new(), None, Vec::new());
     for c in changes {
+        let arg = c.arg()?;
         match c {
-            Change::Title(_) => title = Some(c.arg()?),
-            _ => args.push(c.arg()?),
+            Change::Title(_) => title = Some(arg),
+            Change::Project(p) if worked_out(p) => exactly.push(("project", p.clone())),
+            Change::Ref(r) if worked_out(r) => exactly.push(("ref", r.clone())),
+            _ => args.push(arg),
         }
     }
     let _one = lock(cfg)?;
@@ -379,11 +410,16 @@ pub fn modify(cfg: &Config, uuid: &str, changes: &[Change]) -> anyhow::Result<()
     if let Some(t) = safe.as_ref().or(title.as_ref()) {
         all.extend(["--", t.as_str()]);
     }
-    on(cfg, uuid, &all)?;
-    match (&safe, &title) {
-        (Some(_), Some(t)) => exact_title(cfg, uuid, t),
-        _ => Ok(()),
+    if all.len() > 1 {
+        on(cfg, uuid, &all)?;
     }
+    if let (Some(_), Some(t)) = (&safe, title) {
+        exactly.push(("description", t));
+    }
+    if !is_uuid(uuid) {
+        bail!("{uuid:?} is not a task uuid");
+    }
+    exact_fields(cfg, uuid, &exactly)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -407,12 +443,20 @@ pub fn add(cfg: &Config, new: &NewTask) -> anyhow::Result<String> {
     let _one = lock(cfg)?;
     let mut c = crate::load::command(cfg)?;
     c.args(["rc.verbose=new-uuid", "add"]);
+    let mut exactly: Vec<(&str, String)> = Vec::new();
     // A project the list already has may hold spaces (an overturn files its
     // rework beside the card). It is set after the add, word for word.
-    let project = new.project.as_deref().filter(|p| !p.is_empty());
-    let spaced = project.filter(|p| p.contains(' '));
-    if let Some(p) = project.filter(|_| spaced.is_none()) {
-        c.arg(Change::Project(p.to_string()).arg()?);
+    if let Some(p) = new.project.as_deref().filter(|p| !p.is_empty()) {
+        if p.contains(' ') {
+            exactly.push(("project", one_line(p)));
+        } else {
+            let arg = Change::Project(p.to_string()).arg()?;
+            if worked_out(p) {
+                exactly.push(("project", p.to_string()));
+            } else {
+                c.arg(arg);
+            }
+        }
     }
     if let Some(p) = new.priority {
         c.arg(Change::Priority(p).arg()?);
@@ -421,7 +465,12 @@ pub fn add(cfg: &Config, new: &NewTask) -> anyhow::Result<String> {
         c.arg(Change::AddTag(t.clone()).arg()?);
     }
     if let Some(r) = new.reference.as_deref().filter(|r| !r.is_empty()) {
-        c.arg(Change::Ref(r.to_string()).arg()?);
+        let arg = Change::Ref(r.to_string()).arg()?;
+        if worked_out(r) {
+            exactly.push(("ref", r.to_string()));
+        } else {
+            c.arg(arg);
+        }
         fields_ready(cfg, &REF_FIELD, "a marker")?;
     }
     if !new.after.is_empty() {
@@ -438,15 +487,10 @@ pub fn add(cfg: &Config, new: &NewTask) -> anyhow::Result<String> {
         .find(|w| is_uuid(w))
         .map(String::from)
         .with_context(|| format!("task add did not name the new task: {}", out.trim()))?;
-    if safe.is_some() || spaced.is_some() {
-        exact(cfg, &uuid, |t| {
-            t["description"] = title.as_str().into();
-            if let Some(p) = spaced {
-                t["project"] = one_line(p).into();
-            }
-            Some(())
-        })?;
+    if safe.is_some() {
+        exactly.push(("description", title));
     }
+    exact_fields(cfg, &uuid, &exactly)?;
     Ok(uuid)
 }
 
@@ -454,8 +498,29 @@ pub fn note_path(dir: &Path, uuid: &str) -> PathBuf {
     dir.join(format!("{uuid}.md"))
 }
 
+/// A note's text, for looking at: bytes that are not text show as marks, and
+/// one that can't be read is no note.
 pub fn read_note(dir: &Path, uuid: &str) -> Option<String> {
-    std::fs::read_to_string(note_path(dir, uuid)).ok()
+    let bytes = std::fs::read(note_path(dir, uuid)).ok()?;
+    Some(
+        String::from_utf8(bytes)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+    )
+}
+
+/// A note's text, for writing it back: `None` only when there is no note.
+/// One that is there and can't be read as text is an error, or the write
+/// would replace it.
+pub fn note_text(dir: &Path, uuid: &str) -> anyhow::Result<Option<String>> {
+    let path = note_path(dir, uuid);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => bail!(
+            "could not read the note at {}, so it was left as it is: {e}",
+            path.display()
+        ),
+    }
 }
 
 pub fn write_note(dir: &Path, uuid: &str, text: &str) -> anyhow::Result<()> {
@@ -475,7 +540,7 @@ pub fn write_note(dir: &Path, uuid: &str, text: &str) -> anyhow::Result<()> {
 /// other change is refused rather than overwritten. Says whether something
 /// was kept.
 pub fn save_note(dir: &Path, uuid: &str, text: &str, base: &str) -> anyhow::Result<bool> {
-    let now = read_note(dir, uuid).unwrap_or_default();
+    let now = note_text(dir, uuid)?.unwrap_or_default();
     let (now, base) = (now.trim_end(), base.trim_end());
     if now == base || now == text.trim_end() {
         write_note(dir, uuid, text)?;
@@ -496,7 +561,7 @@ pub fn save_note(dir: &Path, uuid: &str, text: &str, base: &str) -> anyhow::Resu
 
 /// Adds a section to the end of a note, starting the note if there is none.
 pub fn append_note(dir: &Path, uuid: &str, section: &str) -> anyhow::Result<()> {
-    let old = read_note(dir, uuid).unwrap_or_default();
+    let old = note_text(dir, uuid)?.unwrap_or_default();
     let joined = if old.trim().is_empty() {
         section.to_string()
     } else {
@@ -551,6 +616,9 @@ mod tests {
         assert!(Change::DropTag("_x2".into()).arg().is_ok());
         assert!(Change::Project("status".into()).arg().is_err());
         assert!(Change::Project("urgency.now".into()).arg().is_err());
+        assert!(Change::Project("last".into()).arg().is_err());
+        assert!(worked_out("end-card") && worked_out("front-end") && worked_out("system.os"));
+        assert!(!worked_out("liner-notes") && !worked_out("plos.db") && !worked_out("system"));
         assert!(Change::Ref("description".into()).arg().is_err());
         assert!(Change::Title("  ".into()).arg().is_err());
         assert_eq!(
