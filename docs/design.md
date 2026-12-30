@@ -98,10 +98,16 @@ task rc.verbose=nothing rc.gc=off rc.confirmation=off rc.json.array=on export
 effect, and looking at the list would change it. Waybill addresses tasks by
 uuid and never by id.
 
-`task.command` may carry arguments (`task rc:~/work.taskrc`). The notes
-folder is `notes/` under `task _get rc.data.location` unless `notes.dir`
-names another. Only the names of the note files are read up front; a note's
-text is read when its card is opened.
+`task.command` may carry arguments (`task rc:~/work.taskrc`). On a fresh
+machine with no `TASKRC`, no `rc:` override in `task.command`, and neither
+`$XDG_CONFIG_HOME/task/taskrc` nor `~/.taskrc` present, Waybill creates a
+minimal default taskrc (at `~/.config/task/taskrc`, or `~/.taskrc` on Windows)
+pointing `data.location` at `$TASKDATA` or `$XDG_DATA_HOME/task` and defining
+`ref`, `resolution`, and `dupof`, because Taskwarrior 3.6 refuses to create
+one when run with `rc.confirmation=off`. The notes folder is `notes/` under
+`task _get rc.data.location` unless `notes.dir` names another. Only the names
+of the note files are read up front; a note's text is read when its card is
+opened.
 
 A failed read becomes a snapshot with `error` set, and the board shows the
 reason in a banner over whatever it drew last. A control character in the

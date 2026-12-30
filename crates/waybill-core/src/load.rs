@@ -10,13 +10,88 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+fn command_uses_default_taskrc(program: &str, args: &[&str]) -> bool {
+    let is_task = Path::new(program)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("task") || n.eq_ignore_ascii_case("task.exe"));
+    is_task && !args.iter().any(|a| a.starts_with("rc:"))
+}
+
+/// Creates a minimal default `taskrc` (with Waybill's UDAs) and its data
+/// directory when `taskrc` does not already exist. Uses `create_new` so
+/// concurrent readers (`waybill bar` and `waybill-board`) cannot clobber each
+/// other or an existing config. Returns `Ok(true)` if this call created the
+/// file, `Ok(false)` if it already existed.
+pub fn write_default_taskrc(taskrc: &Path, data_dir: &Path) -> std::io::Result<bool> {
+    use std::io::Write;
+    std::fs::create_dir_all(data_dir)?;
+    if let Some(parent) = taskrc.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(taskrc)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let contents = format!(
+        "# Created by Waybill on first run.\n\
+         data.location={}\n\
+         news.version=3.6.0\n\
+         uda.ref.type=string\n\
+         uda.ref.label=Ref\n\
+         uda.resolution.type=string\n\
+         uda.resolution.label=Resolution\n\
+         uda.dupof.type=string\n\
+         uda.dupof.label=Dup of\n",
+        data_dir.display()
+    );
+    file.write_all(contents.as_bytes())?;
+    Ok(true)
+}
+
+fn ensure_default_taskrc(program: &str, args: &[&str]) {
+    if std::env::var_os("TASKRC").is_some_and(|v| !v.is_empty()) {
+        return;
+    }
+    if !command_uses_default_taskrc(program, args) {
+        return;
+    }
+    let xdg_rc = crate::paths::xdg_config().join("task").join("taskrc");
+    let home_rc = crate::paths::home().join(".taskrc");
+    if xdg_rc.exists() || home_rc.exists() {
+        return;
+    }
+    let ok = Command::new(crate::paths::expand(program))
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !ok {
+        return;
+    }
+    let taskrc = if cfg!(windows) { home_rc } else { xdg_rc };
+    let data_dir = std::env::var_os("TASKDATA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::paths::xdg_data().join("task"));
+    let _ = write_default_taskrc(&taskrc, &data_dir);
+}
+
 pub(crate) fn command(cfg: &Config) -> anyhow::Result<Command> {
     let mut words = cfg.task.command.split_whitespace();
     let Some(program) = words.next() else {
         bail!("task.command is empty");
     };
+    let args: Vec<&str> = words.collect();
+    ensure_default_taskrc(program, &args);
     let mut c = Command::new(crate::paths::expand(program));
-    c.args(words);
+    c.args(&args);
     // Quiet, no id renumbering as a side effect, and one JSON array.
     c.args([
         "rc.verbose=nothing",
@@ -369,5 +444,35 @@ mod tests {
             notes_dir_from(&cfg, None),
             Some(PathBuf::from("/tmp/custom-notes"))
         );
+    }
+
+    #[test]
+    fn default_taskrc_bootstrap_is_atomic_and_respects_custom_commands() {
+        assert!(command_uses_default_taskrc("task", &[]));
+        assert!(command_uses_default_taskrc("/usr/bin/task", &[]));
+        assert!(command_uses_default_taskrc("TASK.EXE", &[]));
+        assert!(!command_uses_default_taskrc("task", &["rc:/tmp/custom.rc"]));
+        assert!(!command_uses_default_taskrc(
+            "/nonexistent/waybill-doctor-task",
+            &[]
+        ));
+
+        let dir = std::env::temp_dir().join(format!("waybill-taskrc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rc = dir.join("config/task/taskrc");
+        let data = dir.join("data/task");
+
+        assert!(write_default_taskrc(&rc, &data).unwrap());
+        assert!(data.is_dir());
+        let first = std::fs::read_to_string(&rc).unwrap();
+        assert!(first.contains(&format!("data.location={}", data.display())));
+        assert!(first.contains("uda.ref.type=string"));
+        assert!(first.contains("uda.resolution.type=string"));
+        assert!(first.contains("uda.dupof.type=string"));
+
+        std::fs::write(&rc, "# custom\n").unwrap();
+        assert!(!write_default_taskrc(&rc, &data).unwrap());
+        assert_eq!(std::fs::read_to_string(&rc).unwrap(), "# custom\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -39,8 +39,12 @@ fn env_dir(var: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn xdg_config() -> PathBuf {
+pub(crate) fn xdg_config() -> PathBuf {
     env_dir("XDG_CONFIG_HOME").unwrap_or_else(|| home().join(".config"))
+}
+
+pub(crate) fn xdg_data() -> PathBuf {
+    env_dir("XDG_DATA_HOME").unwrap_or_else(|| home().join(".local").join("share"))
 }
 
 pub fn config_dir() -> PathBuf {

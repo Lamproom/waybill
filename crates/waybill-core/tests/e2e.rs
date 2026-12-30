@@ -981,3 +981,34 @@ fn every_action_does_what_it_says() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn bootstrapped_default_taskrc_works_with_taskwarrior() {
+    let Some(dir) = scratch("bootstrap") else {
+        return;
+    };
+    let rc = dir.join("config/task/taskrc");
+    let data = dir.join("data/task");
+    assert!(waybill_core::load::write_default_taskrc(&rc, &data).unwrap());
+    let mut cfg = Config::default();
+    cfg.task.command = format!("task rc:{}", rc.display());
+    assert!(waybill_core::load::export_bar(&cfg).unwrap().is_empty());
+    let checks = waybill_core::doctor::taskwarrior(&cfg);
+    assert!(
+        !waybill_core::doctor::failed(&checks),
+        "doctor checks failed: {checks:?}"
+    );
+    let uuid = act::add(
+        &cfg,
+        &NewTask {
+            title: "First task on new machine".into(),
+            project: Some("ops".into()),
+            priority: Some('M'),
+            reference: Some("boot-1".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    act::drop_task(&cfg, &uuid, Outcome::Wont, None, false).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
