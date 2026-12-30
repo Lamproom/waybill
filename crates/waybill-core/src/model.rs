@@ -386,6 +386,9 @@ impl Snapshot {
         Snapshot {
             now: new.now,
             error: new.error,
+            // One that has passed is why this was read. It would have the
+            // list tried again at once, not after `RETRY`.
+            next_due: old.next_due.filter(|d| *d > new.now),
             ..old.clone()
         }
     }
@@ -434,6 +437,12 @@ impl Snapshot {
 
     pub fn card(&self, uuid: &str) -> Option<&Card> {
         self.cards.iter().find(|c| c.uuid == uuid)
+    }
+
+    /// How many open cards are the user's to do, started ones included: one
+    /// they are working on still holds up what waits for it.
+    pub fn on_you(&self) -> usize {
+        self.cards.iter().filter(|c| c.yours && c.asks()).count()
     }
 
     /// Structural equality ignoring `now` and each card's `urgency`.
@@ -648,13 +657,15 @@ impl ProjectGlance {
 
 /// A started card counts as running unless its session is known to be
 /// gone. Started by the user's own hand, it leaves the project free for an
-/// agent.
+/// agent, and so does one of theirs started with no claim to say by whom.
 fn running(c: &Card) -> bool {
-    c.lane == Lane::Doing
-        && !c.yours
-        && c.hold
-            .as_ref()
-            .is_none_or(|h| h.state != crate::claim::HoldState::Stale && !h.person)
+    use crate::claim::HoldState;
+    let agent = |h: &crate::claim::Hold| match h.state {
+        HoldState::Stale => false,
+        HoldState::Held => !h.person,
+        HoldState::Unclaimed => !h.person && !c.yours,
+    };
+    c.lane == Lane::Doing && c.hold.as_ref().map_or(!c.yours, agent)
 }
 
 /// Every project with an open card, by name, with its verdict.
@@ -1292,6 +1303,55 @@ pub(crate) mod tests {
                 .any(|e| e.uuid == "old" && e.kind == Kind::Done)
         );
         assert_eq!(s.card("doing").unwrap().activity[13], 2);
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_waits_for_its_retry() {
+        let mut parked = task("parked", "Renew the cert");
+        parked.wait = Some(NOW + 10);
+        let old = build(
+            &[parked],
+            &HashSet::new(),
+            &Rules::default(),
+            NOW,
+            Zone::Fixed(0),
+        );
+        assert_eq!(old.next_due, Some(NOW + 10));
+        // It came due, and the read that brought on failed.
+        let failed = Snapshot::failed(NOW + 20, Zone::Fixed(0), "locked".into());
+        let shown = Snapshot::after(&old, failed);
+        assert!(!shown.outdated(NOW + 21));
+        assert!(shown.outdated(NOW + 20 + Snapshot::RETRY));
+    }
+
+    /// A session at work on a card that needs the user's hands is one all
+    /// the same: a second agent is not sent in beside it.
+    #[test]
+    fn a_session_on_a_hands_card_runs_the_project() {
+        use crate::claim::{Hold, HoldState};
+        let mut photo = task("photo", "Photograph the box");
+        photo.tags = vec!["me".into()];
+        photo.start = Some(NOW - HOUR);
+        let mut s = build(
+            &[photo, task("ready", "Write the listing")],
+            &HashSet::new(),
+            &Rules::default(),
+            NOW,
+            Zone::Fixed(0),
+        );
+        let mut verdict = |state, person| {
+            let i = s.cards.iter().position(|c| c.uuid == "photo").unwrap();
+            s.cards[i].hold = Some(Hold {
+                state,
+                who: "claude in shop (main)".into(),
+                session: String::new(),
+                person,
+            });
+            glance(&s)[0].verdict
+        };
+        assert_eq!(verdict(HoldState::Held, false), Verdict::Running);
+        assert_eq!(verdict(HoldState::Held, true), Verdict::Send);
+        assert_eq!(verdict(HoldState::Unclaimed, false), Verdict::Send);
     }
 
     /// A small list per project, each built to land on one verdict.

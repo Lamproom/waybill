@@ -42,7 +42,7 @@ pub struct Headline {
 
 pub fn headline(s: &Snapshot) -> Headline {
     let p = &s.pulse;
-    let count = match s.lane(Lane::Yours).len() {
+    let count = match s.on_you() {
         0 => "Nothing is waiting on you.".to_string(),
         1 => "One task waits on you.".to_string(),
         n => format!("{n} tasks wait on you."),
@@ -157,12 +157,24 @@ pub fn drawer(s: &Snapshot) -> Drawer<'_> {
     let decisions: Vec<&Card> = decisions.into_iter().take(3).collect();
     let shown = DRAWER_ROWS.saturating_sub(decisions.len());
     let rest: Vec<&Card> = rest.into_iter().take(shown).collect();
-    let more = yours.len().saturating_sub(decisions.len() + rest.len());
+    let on_top = alarms.iter().filter(|a| a.lane == Lane::Yours).count();
+    let more = yours
+        .len()
+        .saturating_sub(on_top + decisions.len() + rest.len());
     Drawer {
         alarms,
         decisions,
         rest,
         more,
+    }
+}
+
+/// What a project is called where its name is shown: tasks need not have one.
+pub fn project_name(project: &str) -> &str {
+    if project.is_empty() {
+        "no project"
+    } else {
+        project
     }
 }
 
@@ -679,6 +691,15 @@ mod tests {
             d.decisions.len() + d.rest.len() + d.more,
             s.lane(Lane::Yours).len()
         );
+        // One shown as an alarm is shown.
+        let mut s = demo();
+        let i = s.cards.iter().position(|c| c.lane == Lane::Yours).unwrap();
+        s.cards[i].alarm = true;
+        let d = drawer(&s);
+        assert_eq!(
+            1 + d.decisions.len() + d.rest.len() + d.more,
+            s.lane(Lane::Yours).len()
+        );
     }
 
     #[test]
@@ -716,6 +737,12 @@ mod tests {
         assert_eq!(h.count, "12 tasks wait on you.");
         assert_eq!(h.holding.as_deref(), Some("4 of them hold up 8 others."));
         assert_eq!(h.broke, None);
+        // One the user has started still holds up what waits for it.
+        let mut s = demo();
+        s.cards.retain(|c| c.title == "Playtest the lantern level");
+        s.cards[0].lane = Lane::Doing;
+        (s.pulse.holding, s.pulse.held_up) = (1, 3);
+        assert_eq!(headline(&s).count, "One task waits on you.");
     }
 
     #[test]

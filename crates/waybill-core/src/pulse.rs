@@ -175,6 +175,30 @@ const CYCLE: [(&str, i64); 6] = [
     ("over 7 d", i64::MAX),
 ];
 
+/// Whether a visit is the user's ruling on a decision its asking agent had a
+/// pick for. Keeping or overturning a heads-up is marked the same way, for a
+/// fork the task logged as "went ahead: QUESTION: PICK".
+fn rules_on_a_decision(t: &Task, visit: &str, you: &str) -> bool {
+    use crate::model::{PASSED_PICK, TOOK_PICK, is_ruling};
+    let Some(at) = visit.rfind(PASSED_PICK).or_else(|| {
+        visit
+            .ends_with(TOOK_PICK)
+            .then(|| visit.len() - TOOK_PICK.len())
+    }) else {
+        return false;
+    };
+    let said = visit[..at].trim_end();
+    let fork = t
+        .annotations
+        .iter()
+        .filter_map(|a| a.description.strip_prefix(crate::agent::WENT_AHEAD))
+        .any(|f| {
+            f.match_indices(": ")
+                .any(|(i, _)| said.ends_with(&format!(" for {}", &f[..i])))
+        });
+    is_ruling(visit, you) && !fork
+}
+
 pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone) -> Pulse {
     let today = zone.day(now);
     let first = today - SPAN as i64 + 1;
@@ -245,8 +269,17 @@ pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone
             days[i].added += 1;
         }
         added_week += u32::from(t.entry >= week);
+        // A ruling takes the decision tag off, so its mark is what says this
+        // was one. Asked again, a question has been open since the last.
+        let (mut asked, mut ruled) = (t.entry, false);
         for a in &t.annotations {
             let s = slot(a.entry);
+            if rules_on_a_decision(t, &a.description, rules.you()) {
+                if s.is_some() {
+                    decision_hours.push((a.entry - asked).max(0) as f32 / HOUR as f32);
+                }
+                (asked, ruled) = (a.entry, true);
+            }
             if let Some(i) = s {
                 days[i].visits += 1;
                 visits_span += 1;
@@ -281,7 +314,8 @@ pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone
             {
                 let lived = end - t.entry;
                 let bucket = CYCLE.iter().position(|(_, limit)| lived < *limit);
-                let decision = t.has_tag(&rules.decision);
+                let tagged = t.has_tag(&rules.decision);
+                let decision = tagged || ruled;
                 let p = projects.entry(name).or_default();
                 if o.dropped() {
                     days[i].drops.add(o);
@@ -309,8 +343,8 @@ pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone
                     decisions_done += u32::from(decision);
                 }
                 // A ruling to leave things be still settled the question.
-                if decision && matches!(o, Outcome::Done | Outcome::Wont) {
-                    decision_hours.push(lived as f32 / HOUR as f32);
+                if tagged && matches!(o, Outcome::Done | Outcome::Wont) {
+                    decision_hours.push((end - asked).max(0) as f32 / HOUR as f32);
                 }
             }
             if end >= week {
@@ -457,6 +491,55 @@ mod tests {
             (2, 1, 1)
         );
         assert_eq!(p.projects[0].spark[12], 1);
+    }
+
+    /// A ruling takes the decision tag off, so a decision that was ruled on
+    /// is known by its mark, and a fork the agent settled is not one.
+    #[test]
+    fn a_decision_is_counted_by_its_ruling() {
+        let visit = |ago: i64, text: &str| Annotation {
+            entry: NOW - ago,
+            description: text.into(),
+        };
+        let mut ruled = task("ruled", "Pick the database");
+        ruled.entry = NOW - 10 * HOUR;
+        ruled.annotations = vec![visit(4 * HOUR, "me: SQLite (the pick)")];
+        (ruled.status, ruled.end) = (Status::Completed, Some(NOW - HOUR));
+        let mut again = task("again", "Pick the port");
+        again.entry = NOW - 30 * HOUR;
+        again.annotations = vec![
+            visit(28 * HOUR, "me: 8080 (not the pick: 80)"),
+            visit(20 * HOUR, "me: 80 (the pick)"),
+        ];
+        let mut fork = task("fork", "Round the totals");
+        fork.annotations = vec![
+            visit(
+                3 * HOUR,
+                "went ahead: Which rule: even or up?: Half to even",
+            ),
+            visit(
+                2 * HOUR,
+                "me: kept Half to even for Which rule: even or up? (the pick)",
+            ),
+            visit(
+                HOUR,
+                "me: Up for Which rule: even or up? (not the pick: Half to even)",
+            ),
+        ];
+        fork.entry = NOW - 90 * HOUR;
+        (fork.status, fork.end) = (Status::Completed, Some(NOW - HOUR));
+        let snap = crate::model::build(
+            &[ruled, again, fork],
+            &Default::default(),
+            &Rules::default(),
+            NOW,
+            Zone::Fixed(0),
+        );
+        let p = &snap.pulse;
+        assert_eq!(p.decisions_done, 1, "only the one ruled on and then done");
+        // Open for 2, 6 and 8 hours.
+        assert_eq!(p.decision_hours, Some(6.0));
+        assert_eq!((p.picks_taken, p.picks_passed), (3, 2));
     }
 
     #[test]

@@ -39,13 +39,10 @@ fn plural(n: u32, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// Open tasks with the alarm tag, most urgent first.
+/// Open tasks with the alarm tag, most urgent first. One parked until a date
+/// is quiet until then, like any other.
 pub fn alarms(s: &Snapshot) -> Vec<&crate::model::Card> {
-    let mut a: Vec<_> = s
-        .cards
-        .iter()
-        .filter(|c| c.alarm && c.ended.is_none())
-        .collect();
+    let mut a: Vec<_> = s.cards.iter().filter(|c| c.alarm && c.asks()).collect();
     a.sort_by(|x, y| y.urgency.total_cmp(&x.urgency));
     a
 }
@@ -110,7 +107,7 @@ pub fn send_line_from(r: &crate::plan::Roster) -> Option<String> {
         .rows
         .iter()
         .filter(|g| g.verdict == crate::model::Verdict::Send)
-        .map(|g| g.project.as_str())
+        .map(|g| crate::plan::project_name(&g.project))
         .collect();
     match names.len() {
         0 => None,
@@ -188,7 +185,7 @@ pub fn bar_line(s: &Snapshot, cfg: &BarCfg) -> BarLine {
     let text = format
         .replace("{lamp}", "●")
         .replace("{holding}", &holding.to_string())
-        .replace("{you}", &p.lanes.yours.to_string())
+        .replace("{you}", &s.on_you().to_string())
         .replace("{ready}", &p.lanes.ready.to_string())
         .replace("{doing}", &p.lanes.doing.to_string())
         .replace("{done}", &p.lanes.done.to_string())
@@ -201,7 +198,7 @@ pub fn bar_line(s: &Snapshot, cfg: &BarCfg) -> BarLine {
     } else {
         tooltip.push(format!(
             "{} on you",
-            plural(p.lanes.yours, "task waits", "tasks wait")
+            plural(s.on_you() as u32, "task waits", "tasks wait")
         ));
         let mut today = format!(
             "{} ready · {} doing · {} finished today",
@@ -259,7 +256,7 @@ mod tests {
     fn red_while_an_alarm_is_open() {
         let mut s = crate::demo::snapshot(NOW, Zone::Fixed(0));
         assert!(alarms(&s).is_empty());
-        let i = s.cards.iter().position(|c| c.ended.is_none()).unwrap();
+        let i = s.cards.iter().position(|c| c.asks()).unwrap();
         s.cards[i].alarm = true;
         s.cards[i].title = "Fix nightly backup".into();
         // An alarm outranks work the user holds up.
@@ -271,14 +268,14 @@ mod tests {
         assert_eq!(line.text, "● 1");
         assert!(line.tooltip.starts_with("Alarm: Fix nightly backup"));
 
-        let j = s
-            .cards
-            .iter()
-            .rposition(|c| c.ended.is_none() && !c.alarm)
-            .unwrap();
+        let j = s.cards.iter().rposition(|c| c.asks() && !c.alarm).unwrap();
         s.cards[j].alarm = true;
         s.cards[j].title = "Fix notes sync".into();
         assert!(lamp(&s).why.starts_with("2 alarms: "), "{}", lamp(&s).why);
+        // One put off until a date is quiet until then.
+        let lane = std::mem::replace(&mut s.cards[i].lane, crate::model::Lane::Parked);
+        assert_eq!(lamp(&s).why, "Alarm: Fix notes sync");
+        s.cards[i].lane = lane;
         // A finished alarm no longer counts.
         s.cards[i].ended = Some(NOW);
         assert_eq!(lamp(&s).why, "Alarm: Fix notes sync");

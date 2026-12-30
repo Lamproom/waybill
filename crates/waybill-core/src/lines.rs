@@ -64,10 +64,12 @@ pub fn build(tasks: &[Task], rules: &Rules, now: i64) -> Vec<Line> {
     let on_a_line = |t: &Task| {
         t.open() || (t.status == Status::Completed && t.end.is_some_and(|e| e >= now - KEEP_DONE))
     };
-    // Edges run from a dependency to the task that waits on it.
+    // Edges run from a dependency to the task that waits on it. A finished
+    // stop keeps its own, so the track before it stays; what only finished
+    // stops share is no line.
     let mut edges: Vec<(usize, usize)> = Vec::new();
     let mut parent: Vec<usize> = (0..tasks.len()).collect();
-    for (i, t) in tasks.iter().enumerate().filter(|(_, t)| t.open()) {
+    for (i, t) in tasks.iter().enumerate().filter(|(_, t)| on_a_line(t)) {
         for d in &t.depends {
             let Some(&j) = index.get(d.as_str()) else {
                 continue;
@@ -91,6 +93,7 @@ pub fn build(tasks: &[Task], rules: &Rules, now: i64) -> Vec<Line> {
     }
     let mut lines: Vec<Line> = groups
         .into_values()
+        .filter(|nodes| nodes.iter().any(|&n| tasks[n].open()))
         .map(|nodes| line(tasks, &nodes, &edges, rules, now))
         .collect();
     lines.sort_by(|a, b| b.open.cmp(&a.open).then(a.name.cmp(&b.name)));
@@ -325,6 +328,21 @@ mod tests {
         assert_eq!((stop("combat").col, stop("combat").track), (4, 1));
         assert_eq!(stop("combat").title, "Send combat over netplay");
         assert_eq!(l.links.len(), 6);
+    }
+
+    #[test]
+    fn finishing_a_stop_keeps_the_track_before_it() {
+        let mut tasks = chain();
+        let shake = tasks.iter_mut().find(|t| t.uuid == "shake").unwrap();
+        shake.status = Status::Completed;
+        shake.end = Some(NOW);
+        let lines = build(&tasks, &Rules::default(), NOW);
+        assert_eq!((lines[0].stops.len(), lines[0].open), (7, 5));
+        // A chain with nothing left to do on it is not a line.
+        for t in &mut tasks {
+            (t.status, t.end) = (Status::Completed, Some(NOW));
+        }
+        assert!(build(&tasks, &Rules::default(), NOW).is_empty());
     }
 
     #[test]

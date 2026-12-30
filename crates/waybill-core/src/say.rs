@@ -140,7 +140,7 @@ pub fn perform(desk: &Desk, action: Action, now: i64) -> anyhow::Result<String> 
     // What the user pressed may be a minute old: these act on an open card
     // only, as it stands now.
     let open = |uuid: &str| -> anyhow::Result<Card> {
-        let snap = desk.snapshot(now)?;
+        let snap = desk.snapshot_light(now)?;
         agent::open_card(&snap, uuid).cloned()
     };
     Ok(match action {

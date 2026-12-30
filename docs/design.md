@@ -131,7 +131,8 @@ write that lands while a read is running is heard too, and read next.
 Some things change with no write. A snapshot knows when it goes out of date
 by the clock alone (`Snapshot::outdated`): at midnight, when the next parked
 task comes due (`next_due`), and a minute after a read that failed, so one
-bad read never sticks. Each reader checks that at least once a minute, which
+bad read never sticks. A read that fails after that date forgets it, or it
+would be read again without a pause. Each reader checks that at least once a minute, which
 also bounds how late it is after the machine slept. A `data.location` that
 could not be found is asked for again at each read, and a config that changes
 is taken up without a restart. Elapsed times ("held 12 min") are counted in
@@ -211,7 +212,7 @@ the way a card gets the first lane that fits (`model::glance`):
 | Verdict | Rule |
 |---|---|
 | Take picks | It has open decisions, and every one carries the asking agent's pick. |
-| Running | One of its started cards is held by a live session, or started with no claim since the boot. A card the user started at the board does not count: an agent can still be sent. |
+| Running | One of its started cards is held by a live session, a hands card included, or started with no claim since the boot. A card the user started at the board does not count: an agent can still be sent. |
 | Send | It has ready cards. |
 | Your call | It has an open decision with no pick. |
 | Your hands | It has a hands card that nothing holds. |
@@ -235,7 +236,8 @@ open count.
 
 The **go line** (`agent::go_line`) is what Send copies: "Work the
 `<project>` project: run `waybill next --project <project>`, finish what it
-hands you, and keep going until nothing is ready", with the rule to file a
+hands you, and keep going until nothing is ready" (for cards with no project,
+"Work my task list: run `waybill next`"), with the rule to file a
 fork as `waybill ask --pick` and move on rather than ask in the chat. Every
 brief `waybill next` and `waybill start` print repeats that rule as
 `asking`.
@@ -246,15 +248,16 @@ brief `waybill next` and `waybill start` print repeats that rule as
 on this task directly or through other open tasks. `waits_on` is the direct
 open dependencies. A closed dependency holds nothing, finished or dropped.
 
-The header lamp is red while an alarm is open or when the list could not be
-read, and amber when a task of the user's frees anything or a decision is
+The header lamp is red while an alarm that is not parked is open or when the
+list could not be read, and amber when a task of the user's frees anything or a decision is
 open.
 
 ### Lines
 
 Open tasks joined by `depends` form groups (union-find over the edges). A
-finished dependency stays on its line for 14 days, so a line shows the track
-already travelled. A group with one stop is not a line.
+finished dependency stays on its line for 14 days, with what it waited on in
+turn, so a line shows the track already travelled. A group with one stop, or
+with nothing open left on it, is not a line.
 
 Each stop gets:
 
@@ -292,9 +295,10 @@ Counted over 42 local days ending today:
   option (counted from the rulings' marks, below);
 - how long closed tasks lived from added to closed, in six buckets, finished
   and dropped apart;
-- the share of visits that name a commit, the median hours a decision stayed
-  open (settled as done or won't do), how the six weeks' decisions closed,
-  and how many of the user's tasks hold others up.
+- the share of visits that name a commit, the median hours a decision waited
+  (from filed to ruled on, however long the work it led to stays open), how
+  the six weeks' decisions closed, and how many of the user's tasks hold
+  others up.
 
 "Finished" means done everywhere: a drop never counts as finished work. The
 Flow chart draws drops as bars hanging below its base line, stacked by
@@ -448,7 +452,7 @@ name another list, and calm would be a guess.
 | `notes.dir` | `""` | Notes folder; empty means `notes/` under `data.location`. |
 | `tags.hands` | `["me"]` | Tags that mean the task needs the user. |
 | `tags.decision` | `"decision"` | The tag for a task blocked on a choice. |
-| `tags.alarm` | `"alarm"` | The tag for something broken to look at first: the lamp turns red while one is open. |
+| `tags.alarm` | `"alarm"` | The tag for something broken to look at first: the lamp turns red while one is open and not parked. |
 | `tags.heads_up` | `"headsup"` | The tag on a task whose note holds a fork its agent settled itself, waiting to be looked over. |
 | `lint.title` | `50` | The longest a card title may be. |
 | `lint.tags` | `["research", "bug", "verify"]` | Tags allowed besides the hands and decision tags. |
@@ -812,8 +816,8 @@ changes and exits when the bar is gone. [Gantry](https://github.com/Lamproom/gan
 runs it for you; waybar needs the module from the README.
 
 The lamp follows one rule, shared with the window's header (`lamp.rs`):
-`error` when the list or the config cannot be read; `alarm` while any open task carries the
-alarm tag, with the alarms' titles in the tooltip; `needs-you` when a task of
+`error` when the list or the config cannot be read; `alarm` while any open task
+that is not parked carries the alarm tag, with the alarms' titles in the tooltip; `needs-you` when a task of
 the user's frees anything or a decision is open; `calm` otherwise. A parked
 task asks for nothing until its date, whatever it holds up. Calm is drawn dim
 on every screen: a lamp that is lit always means something.

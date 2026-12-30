@@ -142,8 +142,9 @@ pub fn search(
     hits.sort_by(|(a, _), (b, _)| {
         b.open()
             .cmp(&a.open())
-            .then(b.urgency.total_cmp(&a.urgency))
+            // An open task has no end, and a closed one's urgency is history.
             .then(b.end.cmp(&a.end))
+            .then(b.urgency.total_cmp(&a.urgency))
     });
     hits.into_iter().map(|(_, f)| f).collect()
 }
@@ -167,6 +168,8 @@ mod tests {
         old.end = Some(5);
         let mut gone = task("gone", "Wire a deleted cart");
         gone.status = Status::Deleted;
+        // Closed first, however urgent it was.
+        (gone.end, gone.urgency) = (Some(4), 9.0);
         let tasks = [cart, loot, old, gone];
         let snap = Snapshot::failed(0, crate::clock::Zone::Fixed(0), String::new());
         let note = |u: &str| (u == "loot").then(|| "The CART drop table".to_string());

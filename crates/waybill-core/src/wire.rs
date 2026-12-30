@@ -121,7 +121,11 @@ pub struct RosterLine {
 fn roster_from(r: plan::Roster) -> RosterLine {
     RosterLine {
         tally: r.tally(),
-        waiting: r.waiting.iter().map(|g| g.project.clone()).collect(),
+        waiting: r
+            .waiting
+            .iter()
+            .map(|g| plan::project_name(&g.project).to_string())
+            .collect(),
         most: r.most,
         rows: r
             .rows
