@@ -164,12 +164,15 @@ while it says the same, and the open card is drawn again only when it, its
 note or a card it names has changed, so text selected in it stays selected.
 A redraw keeps each list's scroll, sideways too, and puts the keyboard back on
 the row or button it was on before another key can arrive (`ui::Place`). A
-button is that one only while it would still do the same. When it is gone the
-keyboard is on nothing, and an Enter then only puts it back on the page: the
-key meant for that button must not do what Enter does elsewhere. A click on a
-button leaves the keyboard where it was. What pulses does so only while it is on screen, on one timer
-about eight times a second (`ui::pulse`), so a started task does not hold the
-window at the display's frame rate.
+button is that one only while it would still do the same, and one that rules
+only while it is about the same question or picks (`ui::asked`). When it is
+gone the keyboard is on nothing, and an Enter then only puts it back on the
+page: the key meant for that button must not do what Enter does elsewhere. A
+click on a button leaves the keyboard where it was, a click on a tab included,
+and another view starts with it on the page. From there an arrow goes to the
+first thing in the view. What pulses does so only while it is on screen, on
+one timer about eight times a second (`ui::pulse`), so a started task does not
+hold the window at the display's frame rate.
 
 ## The model
 

@@ -179,9 +179,12 @@ fn draw(rows: &Rc<Rows>) {
             if let Some(r) = weak.upgrade() {
                 r.filter
                     .set(if r.filter.get() == f { Filter::All } else { f });
-                let place = ui::Place::of(&r.filters, None);
+                // The rows go too, and one of them may have the keyboard.
+                let place = r.filters.parent().map(|v| ui::Place::of(&v, None));
                 draw(&r);
-                place.restore();
+                if let Some(place) = place {
+                    place.restore();
+                }
             }
         });
         rows.filters.append(&b);

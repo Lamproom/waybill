@@ -224,6 +224,7 @@ impl BoardView {
         modes.add_css_class("modes");
         let mode_buttons = ["Projects", "Lanes"].map(gtk::Button::with_label);
         for b in &mode_buttons {
+            b.set_focus_on_click(false);
             modes.append(b);
         }
         {
@@ -300,6 +301,11 @@ impl BoardView {
 
     /// Shows a face, drawn from the list as it is now.
     fn turn(&self, face: Face) {
+        // GTK would put it on something in the other face, for Enter to
+        // press.
+        if ui::has_focus(&self.stack) && face != self.face() {
+            ui::unfocus(&self.stack);
+        }
         self.draw(face);
         self.stack.set_visible_child_name(face.id());
     }

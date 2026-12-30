@@ -63,6 +63,8 @@ enum Kind {
 struct Form {
     kind: Kind,
     id: u64,
+    /// Where it is typed.
+    field: glib::WeakRef<gtk::Widget>,
     /// Runs once what was sent came back: gone through, or not and the
     /// words are still there to send again.
     answered: Rc<dyn Fn(bool)>,
@@ -247,12 +249,19 @@ impl Detail {
 
     /// Opens form `id`: from here a refresh leaves the pane alone until it
     /// is answered or left.
-    fn begin(&self, kind: Kind, id: u64, answered: impl Fn(bool) + 'static) {
+    fn begin(
+        &self,
+        kind: Kind,
+        id: u64,
+        field: &impl IsA<gtk::Widget>,
+        answered: impl Fn(bool) + 'static,
+    ) {
         let mut forms = self.forms.borrow_mut();
         forms.retain(|f| f.kind != kind);
         forms.push(Form {
             kind,
             id,
+            field: field.as_ref().downgrade(),
             answered: Rc::new(answered),
         });
     }
@@ -305,6 +314,23 @@ impl Detail {
         if ui::focus_of(&self.root).is_none_or(|f| f == self.root) {
             w.as_ref().grab_focus();
         }
+    }
+
+    /// Puts the keyboard back in what is being typed on the card. Returns
+    /// whether anything is.
+    pub fn go_on(&self) -> bool {
+        let last = self.forms.borrow().last().map(|f| f.field.clone());
+        let Some(field) = last else { return false };
+        let on = match field.upgrade().map(|w| w.downcast::<gtk::Entry>()) {
+            Some(Ok(e)) => e.grab_focus_without_selecting(),
+            Some(Err(w)) => w.grab_focus(),
+            None => false,
+        };
+        // A line on its way takes no keys.
+        if !on {
+            self.root.grab_focus();
+        }
+        true
     }
 
     /// Puts the keyboard back in the new-task form's title.
@@ -540,7 +566,7 @@ impl Detail {
         // Opened by one of Drop's reasons, which are done with once it goes.
         let chosen = self.choosing.get();
         let (me, sl, e) = (Rc::downgrade(self), slot.downgrade(), entry.downgrade());
-        self.begin(Kind::Line, id, move |went| {
+        self.begin(Kind::Line, id, &entry, move |went| {
             let Some(d) = me.upgrade() else { return };
             if went {
                 d.end(id);
@@ -1003,7 +1029,7 @@ impl Detail {
             view.downgrade(),
             start.clone(),
         );
-        self.begin(Kind::Note, id, move |went| {
+        self.begin(Kind::Note, id, &view, move |went| {
             let (Some(d), Some(slot), Some(save), Some(view)) =
                 (me.upgrade(), sl.upgrade(), sv.upgrade(), vw.upgrade())
             else {
@@ -1248,7 +1274,7 @@ impl Detail {
         mine.connect_toggled(move |_| k());
         note.buffer().connect_changed(move |_| keep());
         let (me, button) = (Rc::downgrade(self), add.downgrade());
-        self.begin(Kind::NewTask, id, move |went| {
+        self.begin(Kind::NewTask, id, &entry, move |went| {
             let Some(d) = me.upgrade() else { return };
             // Written on since, the form stays open for the next one.
             if went && d.begun.borrow().is_none() {

@@ -310,14 +310,26 @@ fn scrollers(root: &gtk::Widget) -> Vec<((String, usize), gtk::ScrolledWindow)> 
     out
 }
 
+/// Everything under `root` that goes by `name`, top to bottom.
+fn all_named(root: &gtk::Widget, name: &str) -> Vec<gtk::Widget> {
+    let mut out = Vec::new();
+    each(root, &mut |w| {
+        if w.widget_name() == name {
+            out.push(w.clone());
+        }
+    });
+    out
+}
+
 /// Where the user was in a view about to be rebuilt: how far each list is
 /// scrolled, and the row or button the keyboard was on.
 pub struct Place {
     root: gtk::Widget,
     /// By the scroller's name and its place among those of that name.
     scrolled: HashMap<(String, usize), [Bar; 2]>,
-    /// The name of what the keyboard was on.
-    focused: Option<String>,
+    /// The name of what the keyboard was on, and how many of that name came
+    /// before it: a card can be in a view twice.
+    focused: Option<(String, usize)>,
     /// That was something Enter presses.
     pressed: bool,
 }
@@ -354,6 +366,11 @@ pub fn focus_of(w: &impl IsA<gtk::Widget>) -> Option<gtk::Widget> {
     w.as_ref()
         .root()
         .and_then(|r| gtk::prelude::RootExt::focus(&r))
+}
+
+/// Whether the keyboard is on something in `w`.
+pub fn has_focus(w: &impl IsA<gtk::Widget>) -> bool {
+    focus_of(w).is_some_and(|f| f.is_ancestor(w))
 }
 
 /// Takes the keyboard off whatever has it in the window `w` is in, so that
@@ -395,9 +412,12 @@ impl Place {
                 .collect(),
             pressed: focus.as_ref().is_some_and(|f| f.is::<gtk::Button>()),
             // Only a name `named` gave says which card it is about.
-            focused: focus
-                .map(|f| f.widget_name().to_string())
-                .filter(|n| n.contains(':')),
+            focused: focus.filter(|f| f.widget_name().contains(':')).map(|f| {
+                let name = f.widget_name().to_string();
+                let same = all_named(&root, &name);
+                let at = same.iter().position(|w| *w == f).unwrap_or(0);
+                (name, at)
+            }),
             root,
         }
     }
@@ -410,14 +430,11 @@ impl Place {
                 v.put(&s.vadjustment());
             }
         }
-        let mut found = None;
-        if let Some(name) = self.focused {
-            each(&self.root, &mut |w| {
-                if found.is_none() && w.widget_name() == name {
-                    found = Some(w.clone());
-                }
-            });
-        }
+        let found = self.focused.and_then(|(name, at)| {
+            let mut same = all_named(&self.root, &name);
+            same.truncate(at + 1);
+            same.pop()
+        });
         match found {
             Some(w) => focus_in_place(&w),
             // The Enter meant for that button must not do what Enter does

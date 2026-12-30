@@ -195,6 +195,8 @@ impl Shell {
                 .child(&keyed(tab.name(), &i.to_string()))
                 .build();
             b.set_tooltip_text(Some(tab.question()));
+            // Clicked, it leaves the keyboard to the page it shows.
+            b.set_focus_on_click(false);
             tab_box.append(&b);
             tabs.push(b);
         }
@@ -222,6 +224,7 @@ impl Shell {
         right.append(&today);
         let new = gtk::Button::builder().child(&keyed("New", "n")).build();
         new.add_css_class("act");
+        new.set_focus_on_click(false);
         let t = tx.clone();
         new.connect_clicked(move |_| {
             let _ = t.send_blocking(Msg::New(String::new()));
@@ -486,6 +489,9 @@ impl Shell {
             }
             Some(say::PICK_KEY)
         } else {
+            if !keys::chord(press.mods) && self.arrow_from_rest(press.key) {
+                return stop;
+            }
             press.key.to_unicode()
         };
         let Some(ch) = ch else {
@@ -524,6 +530,37 @@ impl Shell {
             }
         }
         glib::Propagation::Proceed
+    }
+
+    /// An arrow while the keyboard is on nothing or on the page itself goes
+    /// into the view, where GTK would take it to the tabs. Returns whether
+    /// that is done with.
+    fn arrow_from_rest(&self, key: gdk::Key) -> bool {
+        use gdk::Key;
+        if !matches!(
+            key,
+            Key::Up
+                | Key::Down
+                | Key::Left
+                | Key::Right
+                | Key::KP_Up
+                | Key::KP_Down
+                | Key::KP_Left
+                | Key::KP_Right
+        ) {
+            return false;
+        }
+        let on = ui::focus_of(&self.page);
+        if on.is_none() {
+            self.rest();
+        }
+        let resting = on.is_none_or(|f| f == self.page);
+        resting
+            && self.opened.borrow().is_none()
+            && self
+                .stack
+                .visible_child()
+                .is_some_and(|view| view.child_focus(gtk::DirectionType::Down))
     }
 
     /// The `/` line: results as you type, Enter takes the first.
@@ -910,6 +947,11 @@ impl Shell {
             tab.name(),
             ui::esc(tab.question())
         ));
+        // Left in the view that goes, GTK would put the keyboard on
+        // something in this one, for Enter to press.
+        if changed && ui::has_focus(&self.stack) {
+            self.rest();
+        }
         self.render(tab);
         self.stack.set_visible_child_name(tab.id());
         if changed {
@@ -926,8 +968,12 @@ impl Shell {
     }
 
     /// Opens a card the user asked for: its keys are the pane's, also when
-    /// it was open already.
+    /// it was open already. Then what is being typed on it goes on.
     fn go_to(self: &Rc<Self>, uuid: &str) {
+        let again = self.opened.borrow().as_deref() == Some(uuid);
+        if again && self.detail.go_on() {
+            return;
+        }
         self.open(uuid);
         let pane = &self.detail.root;
         if self.opened.borrow().is_some()
