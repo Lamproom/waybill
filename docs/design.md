@@ -116,25 +116,34 @@ space rather than failing the whole list.
 
 ### Staying current
 
-The board holds a directory watch on `data.location` and one on the notes
-folder. A change wakes the loader thread, which waits 350 ms for the burst
-to finish and reads once. It also rereads every 60 seconds so that elapsed
-times ("held 12 min") keep counting.
+The board, the drawer, `waybill bar` and `waybill serve` each watch
+`data.location`, the notes folder, the claims and the config. A change wakes
+the reader, which waits 350 ms for the burst to finish and reads once. A
+write that lands while a read is running is heard too, and read next.
+
+Some things change with no write. A snapshot knows when it goes out of date
+by the clock alone (`Snapshot::outdated`): at midnight, when the next parked
+task comes due (`next_due`), and a minute after a read that failed, so one
+bad read never sticks. Each reader checks that at least once a minute, which
+also bounds how late it is after the machine slept. A `data.location` that
+could not be found is asked for again at each read, and a config that changes
+is taken up without a restart. Elapsed times ("held 12 min") are counted in
+place, without a reread. A read of `task` that takes over 30 seconds is
+stopped and counts as failed; a write is never cut short.
 
 Reading the database touches its files: the shared-memory index (`-shm`)
 every time, and an empty journal. Those never count as a change
 (`load::reader_file`, for the board, the bar and `serve` alike), or two
-readers would wake each other forever on an idle list. The loader also keeps
-a `quiet` deadline: watch events are ignored while a read is running and for
-1.5 seconds after it. A real change that lands inside that window is picked
-up by the next 60-second read. The drawer reads every minute only while it
-is open (bar-anchor's `Drawer::every`), and once more each time it opens;
-closed, it reads only when the list changes.
+readers would wake each other forever on an idle list. The drawer reads every
+minute only while it is open (bar-anchor's `Drawer::every`); closed, it notes
+that the list changed and reads when it next opens.
 
 Views that are not on screen are marked stale and redrawn when they are
 next shown. A reread that found nothing new redraws nothing until the minute
 turns, and a redraw keeps each list's scroll and the row the keyboard is on
-(`ui::Place`). What pulses does so only while it is on screen.
+(`ui::Place`). What pulses does so only while it is on screen, on one timer
+about eight times a second (`ui::pulse`), so a started task does not hold the
+window at the display's frame rate.
 
 ## The model
 
@@ -422,8 +431,9 @@ labels.
 
 ## Config
 
-`~/.config/waybill/config.toml`. Unknown keys are an error; a file that does
-not parse is ignored with a message and the defaults are used.
+`~/.config/waybill/config.toml`. Unknown keys are an error. While the file
+does not parse, the lamp is red and every screen says why: the defaults may
+name another list, and calm would be a guess.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -445,8 +455,9 @@ not parse is ignored with a message and the defaults are used.
 | `serve.url` | `""` | The address the phone uses; empty means this machine's LAN address and the port. |
 | `serve.cert`, `serve.key` | `""` | A PEM certificate and key: with them the server speaks HTTPS. |
 
-`WAYBILL_CONFIG_DIR` moves the config folder and `WAYBILL_RUNTIME_DIR` the
-claims and the drawer's socket.
+`WAYBILL_CONFIG_DIR` moves the config folder, `WAYBILL_RUNTIME_DIR` the
+claims and the drawer's socket, and `WAYBILL_STATE_DIR` what outlives a
+reboot (`state/` in the runtime folder when only that one is set).
 The config folder is `$XDG_CONFIG_HOME/waybill` (`~/.config/waybill`) on
 Linux and macOS and `%APPDATA%\waybill` on Windows.
 
@@ -465,9 +476,9 @@ lock, so a pick-up still tries the next card when one will not start.
 
 These rules keep a write from touching more than it should:
 
-- **A config that did not load writes nothing.** Its defaults name another
-  list. Looking still works, with a warning; `waybill serve` does not start,
-  and keeps the config it had when one breaks while it runs.
+- **A config that did not load writes nothing**, and reads nothing: its
+  defaults may name another list. `waybill serve` does not start, and keeps
+  the config it had when one breaks while it runs.
 - A task is named by its **full uuid**, checked for shape before the command
   runs. A number or a filter in that position could match many tasks.
 - **A closed card stays closed.** Start, stop, park, priority, hands and a
@@ -497,13 +508,16 @@ same in the log.
 ## Claims
 
 `waybill next` and `waybill start` leave a **claim**: a JSON file in
-`$XDG_RUNTIME_DIR/waybill/claims/<uuid>.json` naming who holds the task.
+`$XDG_RUNTIME_DIR/waybill/claims/<uuid>.json` naming who holds the task. A
+task the user started at a screen has its claim in
+`$XDG_STATE_HOME/waybill/claims` (`~/.local/state`, or
+`%LOCALAPPDATA%\waybill` on Windows) instead, which a reboot leaves alone.
 
 | Field | Meaning |
 |---|---|
 | `pid`, `born` | The session's process and its start time, so a reused pid is not mistaken for it. Linux reads `/proc/<pid>/stat`, macOS `proc_pidinfo`, Windows a Toolhelp snapshot and the process times (`process.rs`). |
 | `who` | "claude in waybill (main)": the command, the folder and the branch. |
-| `session` | `WAYBILL_SESSION`, else `T3CODE_THREAD_ID`, else `CLAUDE_SESSION_ID`. |
+| `session` | `WAYBILL_SESSION`, else `T3CODE_THREAD_ID`, `CLAUDE_CODE_SESSION_ID` or `CLAUDE_SESSION_ID`. |
 | `since`, `touched` | When it was taken and last used. |
 | `ns` | The pid namespace `pid` counts in (Linux). |
 | `person` | The user started it themselves, at a screen. |
@@ -529,9 +543,12 @@ A started card is one of three things:
 A claim taken before the card's current start was for an earlier one and
 says nothing about it.
 
-The runtime directory is emptied by a reboot, so no claim outlives the
-machine's session, and nothing that started before the boot can still be
-running. `waybill visit` touches the claim; `done` and `stop` remove it.
+The runtime directory is emptied by a reboot, so no agent's claim outlives
+the machine's session, and nothing an agent started before the boot can still
+be running. The user's own claims do outlive it: their work was never a
+process. `waybill visit` touches the claim; `done` and `stop` remove it. When
+a session is resumed it is a new process under the same session id, and its
+next command moves the claim to that process, if the old one is gone.
 
 ## The agent protocol
 
@@ -763,16 +780,19 @@ demo list and a saved snapshot are read-only.
 ## The bar and the drawer
 
 `waybill bar` is the waybar module. It stays running: it reads the
-list, prints one JSON line (`text`, `tooltip`, `class`), then checks the
-modification times of the database files and the claims every 2 seconds and
-reads again when they change, or after a minute, leaving out the files that
-reading touches. It
-prints only when the line changes and exits when waybar is gone.
+list, prints one JSON line (`text`, `tooltip`, `class`) and reads again when
+the list changes or goes out of date (see
+[Staying current](#staying-current)); where there is no inotify it looks at
+the files' modification times every 2 seconds. It prints only when the line
+changes and exits when the bar is gone. [Gantry](https://github.com/Lamproom/gantry)
+runs it for you; waybar needs the module from the README.
 
 The lamp follows one rule, shared with the window's header (`lamp.rs`):
-`error` when the list cannot be read; `alarm` while any open task carries the
+`error` when the list or the config cannot be read; `alarm` while any open task carries the
 alarm tag, with the alarms' titles in the tooltip; `needs-you` when a task of
-the user's frees anything or a decision is open; `calm` otherwise.
+the user's frees anything or a decision is open; `calm` otherwise. A parked
+task asks for nothing until its date, whatever it holds up. Calm is drawn dim
+on every screen: a lamp that is lit always means something.
 
 An alarm is for something that broke and should be looked at before
 anything else, such as a nightly job that failed. Whatever files it (a
@@ -780,7 +800,7 @@ script, a hook) adds the tag and closes the task when the thing works
 again; Waybill only shows it. It is not a hands tag: an agent may pick an
 alarm up, find the cause and refile it under the right project.
 
-The tooltip ends with the projects an agent can be sent to ("Send Claude:
+The tooltip ends with the projects an agent can be sent to ("Send an agent:
 atlas, android, homelab"), the first three and a count when there are more
 than four.
 
@@ -791,6 +811,12 @@ copy of Tablet's) and sends `{"toggle": <anchor>}` to
 lock beside that socket (bar-anchor's `control`), so a second
 `waybill-board --drawer` finds it held and exits. A SIGTERM or SIGINT gives
 the compositor its mouse binds back before the drawer exits.
+`waybill show` and `waybill hide` send `{"show": <anchor>}` and
+`{"hide": true}`, for a script or a key that must not flip it, and
+`--center` (on `toggle` and `show`) opens it centered rather than under the
+pointer. When Gantry is running the drawer opens at its edge without waiting
+for a click on the bar. Until the first read arrives the drawer says it is
+reading, with no lamp lit.
 
 The drawer is a layer-shell overlay (namespace `waybill`) holding one panel,
 placed at the anchor and opened out of the icon by bar-anchor's
@@ -798,8 +824,11 @@ placed at the anchor and opened out of the icon by bar-anchor's
 `scale`, `auto_width`, `scrim`, and `panel_alpha` settings). Its header carries the roster's tally ("3 to send · 1
 running"), with the projects to send in its tooltip, and an `Open board` button (`b`). Open alarms come first, under a red "Something broke." in the
 headline, then decisions with their rationale (`Why the pick:` or `Left to you:`) and up to three option buttons (stacked when labels are long or there are three), then the
-user's tasks by what they free, each with a recessed mark badge and a one-line `then:` summary of what it unblocks. The shared footer shows key hints (`b` open board, `Esc` close) and action toasts. A click on a row opens the
-board on that card (`waybill-board --card <uuid>`). Esc closes it and `b` opens the board.
+user's tasks by what they free, each with a recessed mark badge and a one-line `then:` summary of what it unblocks. The arrows (or `j` and `k`) walk the rows, Enter opens the one the keyboard is
+on, and on a decision `1` to `3` settle it with that option; a digit does
+nothing anywhere else. The shared footer shows those keys and action toasts. A
+click on a row opens the board on that card (`waybill-board --card <uuid>`).
+Esc closes the drawer and `b` opens the board.
 Under a compositor without layer-shell it opens as a plain window.
 
 A click anywhere outside the panel, on any monitor, closes the drawer and
@@ -843,11 +872,17 @@ Three things moved into the core so every screen shares them:
 | Payload | Holds |
 |---|---|
 | `Screen` | The snapshot, the lamp, the headline, the columns, the Desk, the drawer, the views, every open decision's options, the palette, each project's color, each outcome's name, mark and color, the roster (each project's verdict, counts, chip name, line and, for Send, its go line), and `now`: Tab 0's room counts, Hero queue, quick clicks, open calls, idle send moves with ready-car summaries, unblocked hands queue and running sessions. The phone opens on `Now`. |
-| `Glance` | Every alarm and open decision in full (a missing one means it is settled), the drawer's other cards, the lamp, the lane counts, the week's finished and dropped and two weeks of finished tasks: what the widget, the tile and notifications need. |
+| `Glance` | Every alarm and open decision in full (a missing one means it is settled), the drawer's other cards, the lamp, the lane counts, the week's finished and dropped and two weeks of finished tasks: what the widget, the tile and notifications need, and the palette's colors for them (`tint`). |
 | `Page` | One card's note, laid out by `note.rs` into blocks of spans, and the buttons it offers (Drop with its three reasons as `choices`). |
 
 Every field the outcomes added is optional on the phone's side, so an older
 phone reads a newer server; the `wire` number did not move.
+
+The phone keeps the last `Glance` with the time it came. The widget always
+shows that time. When a look at the desk fails, or 50 minutes pass without
+one, the widget and the tile stop showing the lamp's color and say so: out of
+reach, or that the desk refused the phone's token. Calm is never shown for a
+desk nobody has heard from.
 
 A `wire` number in each payload goes up when a change would break an
 older phone.
@@ -858,7 +893,8 @@ A small HTTP/1.1 server in the `waybill` binary, one thread per request.
 Every request carries `Authorization: Bearer <token>`; the token is made on
 first use and kept in `phone.token` beside the config (mode 0600), and read
 from there for each request, so a new one counts at once. A request's head is
-at most 16 KiB, it has 20 seconds to arrive, and 48 are served at a time.
+at most 16 KiB, it has 20 seconds to arrive, and 48 are served at a time, 12
+of them from one address. Answers are gzipped when the client takes it.
 
 | Route | Answers |
 |---|---|
@@ -869,9 +905,10 @@ at most 16 KiB, it has 20 seconds to arrive, and 48 are served at a time.
 | `POST /v1/say` | `{"text", "card", "id"}`: the words go through `say::parse`; an action runs through `say::perform` and the answer says what happened. A view's name answers with the view. The optional `id` names the request: one that went through is answered the same when it is sent again, and not done twice. |
 | `POST /v1/add` | `{"title", "project", "priority", "mine", "note", "id"}`: a new task. |
 
-It rereads the list the way the bar module does: when a file under
-`data.location`, the notes folder or the claims changes (checked every 2
-seconds), after each write it runs, and every minute. A reread that finds
+It rereads the list the way the bar module does, after each write it runs,
+and on the hour. When the config or the theme changes the phone gets the new
+colors at once. A read that fails keeps the cards it had, with the reason.
+A reread that finds
 nothing new keeps the version, so a waiting phone is not woken for
 nothing; the phone moves the desk's time on by itself between readings. The
 version starts from the clock, so a number from before a restart is never
@@ -906,8 +943,8 @@ said about a heads-up, the way `waybill rule` records a ruling.
 
 `waybill doctor` checks the setup, one `ok`, `fail` or `info` line each:
 the config, `task _version` (3 or newer), `data.location`, an export, the
-`ref` UDA, the drop fields (`resolution`, `dupof`), the notes folder, the waybar config and the `waybill bar` process
-under waybar, the compositor, `waybill-board` beside `waybill`, GTK 4 and
+`ref` UDA, the drop fields (`resolution`, `dupof`), the notes folder, the bar (Gantry when it is running, else the waybar config
+and the `waybill bar` process under it), the compositor, `waybill-board` beside `waybill`, GTK 4 and
 gtk4-layer-shell, the launcher entry (and that a launcher, running with
 the systemd user manager's `PATH`, can find what its `Exec` names), and the phone (paired or not, and
 whether the HTTPS certificate loads). It only reads, and exits 1 when a

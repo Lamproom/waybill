@@ -1,4 +1,5 @@
 # Keeps `waybill serve` running for the phone app.
+# From a package it is already in /usr/lib/systemd/user; from source:
 #   install -Dm644 packaging/waybill-serve.service -t ~/.config/systemd/user
 #   systemctl --user enable --now waybill-serve
 [Unit]
@@ -6,7 +7,7 @@ Description=Waybill for the phone app
 After=network-online.target
 
 [Service]
-ExecStart=%h/.local/bin/waybill serve
+ExecStart=waybill serve
 Restart=on-failure
 RestartSec=5
 

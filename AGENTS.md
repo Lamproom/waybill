@@ -59,9 +59,10 @@ notice, not the commits. Run `lamproom-release` (`~/Sites/bar-anchor/tools/relea
 which reads `release.toml`, verifies versions and notes, tests locally, builds
 Linux `x86_64` in Docker and Windows `x86_64` via `cargo-xwin`, publishes the
 GitHub release, updates `lamproom-pkgbuilds`, and installs locally. macOS and
-`aarch64` Linux build from source. The APK is built here and added with
-`gh release upload`, because an upgrade on a phone must be signed with the
-same key as the install.
+`aarch64` Linux build from source. It ends with `tools/apk.sh`, which builds
+the APK on this machine and adds it to the release: an upgrade on a phone must
+be signed with the same key as the install, so the script refuses to upload
+one whose certificate is not the one in `tools/apk-cert.sha256`.
 
 The app builds with Gradle in `android/`. Run it under `lowprio`, one build
 at a time:
@@ -132,6 +133,8 @@ hand, and screenshots in `docs/` come from `--demo`.
 
 `WAYBILL_CONFIG_DIR` points a dev build at another config folder and
 `WAYBILL_RUNTIME_DIR` at another folder for claims and the drawer's socket.
+Claims of tasks the user started by hand are kept in `state/` under that
+folder, or wherever `WAYBILL_STATE_DIR` points.
 
 ## When behavior changes
 

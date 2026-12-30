@@ -7,6 +7,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/assets/hero.svg" width="100%" alt="A dark desktop under a floating Gantry bar of frosted pills, whose Waybill dot is dim. In a terminal an agent runs waybill ask with two options for a launch discount, and the dot turns amber with a 1 beside it. A click opens the Waybill drawer out of it: three tasks wait on you, the decision first with its options as buttons, then a backup disk to swap and a foley recording, over a sparkline of the week's finished tasks. A click on the first option writes the ruling: the decision leaves the drawer, the drawer says Ruled, the lamp goes dim, and in the terminal the agent's waybill next starts that task with the ruling on it as a visit. A click outside closes the drawer.">
+</p>
+
+<p align="center">
   <b>A board for Taskwarrior on a desk where agents do the building.</b><br>
   Six views of one task list, redrawn as your sessions write to it,<br>
   a lamp in your bar that turns amber only when the work is waiting on you,<br>
@@ -16,7 +20,6 @@
 
 <p align="center">
   <a href="https://github.com/Lamproom/waybill/releases/latest"><img src="https://img.shields.io/github/v/release/Lamproom/waybill?color=88c0d0&amp;label=release" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/status-early%20(0.3)-ebcb8b" alt="Early, version 0.3">
   <img src="https://img.shields.io/badge/Linux%20%C2%B7%20macOS%20%C2%B7%20Windows%20%C2%B7%20Android-a3be8c" alt="Linux, macOS, Windows and Android">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-b48ead" alt="MIT license"></a>
 </p>
@@ -26,10 +29,6 @@
   <img src="docs/assets/screens/android/desk.png" width="24%" alt="Waybill on Android, the Desk: 12 tasks wait on you, 4 of them hold up 8 others, then the tasks that free the most and two decisions with their options as buttons.">
   <img src="docs/assets/screens/android/lines.png" width="24%" alt="Lines on the phone: each dependency chain drawn as a rail line running down the screen, square stops for you and round ones for agents.">
   <img src="docs/assets/screens/android/pulse.png" width="24%" alt="Pulse on the phone: tiles for finished today and this week, six weeks of finished and added tasks, and who the open work waits on.">
-</p>
-
-<p align="center">
-  <img src="docs/assets/hero.svg" width="100%" alt="A dark desktop under a floating Gantry bar of frosted pills, whose Waybill dot is dim. In a terminal an agent runs waybill ask with two options for a launch discount, and the dot turns amber with a 1 beside it. A click opens the Waybill drawer out of it: three tasks wait on you, the decision first with its options as buttons, then a backup disk to swap and a foley recording, over a sparkline of the week's finished tasks. A click on the first option writes the ruling: the decision leaves the drawer, the drawer says Ruled, the lamp goes dim, and in the terminal the agent's waybill next starts that task with the ruling on it as a visit. A click outside closes the drawer.">
 </p>
 
 <!-- docs -->
@@ -105,7 +104,7 @@ can take, and work that needs **my hands**.
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/screens/board.png" alt="The Board view on its Projects face: a centered list of projects grouped by verdict (send Claude, take picks, running), each with a lane bar, its counts, the card it is about and a Send or Take button."><br><b>Board.</b> Where is everything right now? It opens on every project and what it needs: which ones an agent can take (Send copies the line that starts one), which have picks waiting, which need your call or your hands, and which are running. <code>p</code> swaps to the lanes: ready for agents, doing, needs you, held, done today, where a card drags to the lane you mean.</td>
+    <td width="50%" valign="top"><img src="docs/assets/screens/board.png" alt="The Board view on its Projects face: a centered list of projects grouped by verdict (send an agent, take picks, running), each with a lane bar, its counts, the card it is about and a Send or Take button."><br><b>Board.</b> Where is everything right now? It opens on every project and what it needs: which ones an agent can take (Send copies the line that starts one), which have picks waiting, which need your call or your hands, and which are running. <code>p</code> swaps to the lanes: ready for agents, doing, needs you, held, done today, where a card drags to the lane you mean.</td>
     <td width="50%" valign="top"><img src="docs/assets/screens/desk.png" alt="The Desk view: the user's tasks ranked by how many others each one frees, decisions with their options as buttons, and a ring of who the open work waits on."><br><b>Desk.</b> What is waiting on me, and what does it free? My tasks ranked by how much agent work each one releases, and decisions with their options as buttons.</td>
   </tr>
   <tr>
@@ -151,7 +150,8 @@ Outside the app:
   writes the ruling, signed with your name, just as a click on the board
   does. An alarm comes first, in red.
 - **The drawer as a widget.** The lamp, the headline, the top of your
-  queue and the day's count, on the home screen.
+  queue and the day's count, on the home screen, with the time the desk last
+  answered. When the desk can't be reached the lamp goes out and it says so.
 - **The lamp as a tile.** A Quick Settings tile lit while something waits
   on you.
 
@@ -164,14 +164,14 @@ app is open.
 On the desk, start the server and pair the phone:
 
 ```sh
-waybill serve      # leave it running; packaging/waybill-serve.service does that
+systemctl --user enable --now waybill-serve   # or leave `waybill serve` running
 waybill pair       # prints a QR code: scan it with the phone's camera
 ```
 
-Build the app with `./gradlew assembleRelease` in `android/` and install
-`app/build/outputs/apk/release/app-release.apk` (or `adb install` it), or
-take the APK from the [latest release](https://github.com/Lamproom/waybill/releases/latest).
-It needs Android 10 or newer.
+Install the APK from the [latest release](https://github.com/Lamproom/waybill/releases/latest),
+or build it with `./gradlew assembleRelease` in `android/`. It needs Android
+10 or newer. The service comes with the package; from a source build, copy
+`packaging/waybill-serve.service` to `~/.config/systemd/user` first.
 
 The phone has to reach the desk: the same Wi-Fi, or a VPN to your home
 network. Without a certificate `waybill serve` speaks plain HTTP, which
@@ -199,16 +199,14 @@ Taskwarrior 3). To build them yourself you also need Rust:
 ```sh
 git clone https://github.com/Lamproom/waybill && cd waybill
 cargo build --release
-install -Dm755 target/release/waybill target/release/waybill-board -t ~/.local/bin
-mkdir -p ~/.local/share/applications
-sed "s|^Exec=|Exec=$HOME/.local/bin/|" packaging/io.github.nathanielinman.Waybill.desktop \
-  > ~/.local/share/applications/io.github.nathanielinman.Waybill.desktop
-install -Dm644 docs/assets/mark.svg ~/.local/share/icons/hicolor/scalable/apps/lamproom-waybill.svg
+sudo install -Dm755 target/release/waybill target/release/waybill-board -t /usr/local/bin
+sudo install -Dm644 packaging/io.github.nathanielinman.Waybill.desktop -t /usr/local/share/applications
+sudo install -Dm644 docs/assets/mark.svg /usr/local/share/icons/hicolor/scalable/apps/lamproom-waybill.svg
 waybill doctor
 ```
 
-The launcher entry names the board by its full path because app launchers
-run with the session's `PATH`, which usually leaves out `~/.local/bin`.
+The bar, launchers and systemd all look in `/usr/local/bin`, which they often
+don't do for `~/.local/bin`.
 
 Waybill keeps a task's marker in a `ref` field and a dropped task's reason
 in `resolution` and `dupof`, so the taskrc needs:
@@ -221,7 +219,7 @@ uda.dupof.type=string
 ```
 
 `waybill doctor` checks those, Taskwarrior 3 and its data location, the
-config, the notes folder, the waybar module, GTK 4 and gtk4-layer-shell, and
+config, the notes folder, the bar, GTK 4 and gtk4-layer-shell, and
 the launcher entry (that a launcher can find the board), and exits 1 when
 something is broken.
 
@@ -242,7 +240,7 @@ Taskwarrior 3 as `task` on the `PATH` (or `task.command` in the config).
 | `waybill serve` (the phone) | yes | yes | yes |
 | Board window (`waybill-board`) | GTK 4 | not yet | not yet |
 | Desk drawer (`waybill toggle`) | layer-shell | not yet | not yet |
-| Bar lamp (`waybill bar`) | waybar | no bar to sit in | no bar to sit in |
+| Bar lamp (`waybill bar`) | Gantry, waybar | no bar to sit in | no bar to sit in |
 
 The board and the drawer are GTK 4 and layer-shell pieces of a Linux
 desktop, so `waybill-board` says so and exits, `waybill toggle` says the
@@ -360,13 +358,16 @@ uses Taskwarrior's numbers, which change whenever a task closes.
 
 ## The bar
 
+[Gantry](https://github.com/Lamproom/gantry) shows Waybill's lamp on its own
+once Waybill is installed. On waybar, add the module:
+
 ```jsonc
 "custom/waybill": {
-  "exec": "~/.local/bin/waybill bar",
+  "exec": "waybill bar",
   "restart-interval": 5,
   "return-type": "json",
-  "on-click": "~/.local/bin/waybill toggle",
-  "on-click-right": "~/.local/bin/waybill-board",
+  "on-click": "waybill toggle",
+  "on-click-right": "waybill-board",
   "tooltip": true
 }
 ```
@@ -374,8 +375,13 @@ uses Taskwarrior's numbers, which change whenever a task closes.
 The lamp is amber when a task of yours holds other work up or a decision is
 open, and shows how many. It turns red while a task tagged `alarm` is open:
 something broke and should be looked at first, like a nightly job that
-failed. Otherwise it is calm. A click opens the drawer at
-the icon; a right-click opens the board. The module's class is `calm`,
+failed, or while Waybill can't read the list or its own config. Otherwise it
+is calm, and dim. A task you parked stays quiet until its date.
+
+A click opens the drawer at the icon; a right-click opens the board. In the
+drawer the arrows walk the cards, Enter opens one, and `1` to `3` settle a
+decision. `waybill show`, `waybill hide` and `waybill toggle --center` are
+there for a key binding. The waybar module's class is `calm`,
 `needs-you`, `alarm` or `error`:
 
 ```css
@@ -410,8 +416,18 @@ exec-once = [workspace 6 silent] waybill-board
 windowrule = workspace 6, class:io.github.nathanielinman.Waybill
 ```
 
-Coming forward across workspaces is asked of the compositor (Hyprland and
-sway today); elsewhere the board asks for attention and stays where it is.
+On Niri, the same in `config.kdl`:
+
+```kdl
+spawn-at-startup "waybill-board"
+window-rule {
+    match app-id="^io\\.github\\.nathanielinman\\.Waybill$"
+    open-on-workspace "tasks"
+}
+```
+
+(`workspace "tasks"` has to be declared there too.) Coming forward across
+workspaces is asked of the compositor (Hyprland, sway and Niri today); elsewhere the board asks for attention and stays where it is.
 
 ## Config
 
