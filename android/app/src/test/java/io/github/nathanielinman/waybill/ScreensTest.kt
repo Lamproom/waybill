@@ -135,6 +135,7 @@ class ScreensTest {
         }
         compose.onNodeWithText("a long story").assertExists()
         compose.onAllNodesWithText("The desk isn't answering.").onFirst().assertExists()
+        compose.onNode(hasSetTextAction() and hasText("a long story")).performImeAction()
         compose.runOnIdle { answer(true) }
         compose.onNodeWithText("a long story").assertDoesNotExist()
     }

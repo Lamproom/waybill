@@ -20,8 +20,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Waybill">
 
+        <!-- Turning the phone keeps the activity: what is typed or on its
+             way to the desk goes on as it was. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">

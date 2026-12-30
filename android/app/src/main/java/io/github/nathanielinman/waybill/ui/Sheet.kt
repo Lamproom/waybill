@@ -105,21 +105,22 @@ fun Button(text: String, style: String, on: Boolean = false, onClick: () -> Unit
  * What was opened or typed for [owner], over a turn of the phone. When
  * Android ends the app in the background it hands back what was kept, and
  * whatever is open by then may be another card: that one's stays its own.
+ * What was [sent] by then is not kept, since the desk may have it.
  */
 @Composable
-private fun rememberFor(owner: String): MutableState<String?> = rememberSaveable(
+private fun rememberFor(owner: String, sent: () -> Boolean = { false }): MutableState<String?> = rememberSaveable(
     owner,
     saver = Saver<MutableState<String?>, ArrayList<String>>(
-        save = { kept -> kept.value?.let { arrayListOf(owner, it) } },
+        save = { kept -> kept.value?.takeUnless { sent() }?.let { arrayListOf(owner, it) } },
         restore = { (whose, what) -> if (whose == owner) mutableStateOf(what) else null },
     ),
 ) { mutableStateOf(null) }
 
 /** A one-line prompt for a button that asks first ("A closing line, or just Enter"). */
 @Composable
-fun Prompt(owner: String, hint: String, busy: Boolean, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
+fun Prompt(owner: String, hint: String, busy: Boolean, sent: () -> Boolean, onEdit: () -> Unit, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
     val c = LocalColors.current
-    var kept by rememberFor(owner)
+    var kept by rememberFor(owner, sent)
     val text = kept.orEmpty()
     val send = { if (!busy) onSubmit(text) }
     Row(
@@ -130,7 +131,7 @@ fun Prompt(owner: String, hint: String, busy: Boolean, onSubmit: (String) -> Uni
         Box(Modifier.weight(1f)) {
             if (text.isEmpty()) T(hint, Type.body, c.dim)
             BasicTextField(
-                text, { kept = it },
+                text, { if (it != text) onEdit(); kept = it },
                 textStyle = Type.body.copy(color = c.bright),
                 cursorBrush = SolidColor(c.accent),
                 singleLine = true,
@@ -185,8 +186,15 @@ fun CardSheet(screen: Screen, card: Card, page: Page?, acts: Acts, onClose: () -
     val s = screen.snapshot
     // By their words, so a prompt stays open over a turn of the phone and a
     // newer page.
-    var askingFor by rememberFor(card.uuid)
+    // The asking whose words are on their way: their answer closes that one,
+    // and nothing asked or typed since.
+    var onItsWay by remember(card.uuid) { mutableStateOf<Any?>(null) }
+    var askingFor by rememberFor(card.uuid) { onItsWay != null }
     var choosingFor by rememberFor(card.uuid)
+    fun ask(words: String?) {
+        askingFor = words
+        onItsWay = null
+    }
     val gone = c.dropped(card.outcome)
     SheetFrame(onClose) {
         Column(
@@ -243,7 +251,7 @@ fun CardSheet(screen: Screen, card: Card, page: Page?, acts: Acts, onClose: () -
                                 Button(o.label, o.style, o.on || choosing == o) {
                                     when {
                                         o.choices.isNotEmpty() -> choosingFor = if (choosing == o) null else o.label
-                                        o.ask != null -> askingFor = o.words
+                                        o.ask != null -> ask(o.words)
                                         else -> acts.say(o.words, card.uuid)
                                     }
                                 }
@@ -257,7 +265,7 @@ fun CardSheet(screen: Screen, card: Card, page: Page?, acts: Acts, onClose: () -
                         o.choices.forEach { ch ->
                             key(card.uuid, ch.words) {
                                 Button(ch.label, ch.style, asking == ch) {
-                                    if (ch.ask != null) askingFor = ch.words else acts.say(ch.words, card.uuid)
+                                    if (ch.ask != null) ask(ch.words) else acts.say(ch.words, card.uuid)
                                 }
                             }
                         }
@@ -278,7 +286,7 @@ fun CardSheet(screen: Screen, card: Card, page: Page?, acts: Acts, onClose: () -
                 Section("Decide")
                 decide.forEach { o ->
                     key(card.uuid, o.words) {
-                        Button(o.label, o.style) { if (o.ask != null) askingFor = o.words else acts.say(o.words, card.uuid) }
+                        Button(o.label, o.style) { if (o.ask != null) ask(o.words) else acts.say(o.words, card.uuid) }
                     }
                 }
             }
@@ -286,9 +294,21 @@ fun CardSheet(screen: Screen, card: Card, page: Page?, acts: Acts, onClose: () -
             status.wrong?.let { T(it, Type.small, c.bad) }
             asking?.let { o ->
                 // The words stay until the desk has them.
-                Prompt("${card.uuid} ${o.words}", o.ask.orEmpty(), status.busy, onSubmit = { line ->
-                    acts.say(o.with(line), card.uuid) { went -> if (went) askingFor = null }
-                }, onCancel = { askingFor = null })
+                Prompt(
+                    "${card.uuid} ${o.words}", o.ask.orEmpty(), status.busy, sent = { onItsWay != null },
+                    onEdit = { onItsWay = null },
+                    onSubmit = { line ->
+                        val mine = Any()
+                        onItsWay = mine
+                        acts.say(o.with(line), card.uuid) { went ->
+                            if (onItsWay === mine) {
+                                onItsWay = null
+                                if (went) askingFor = null
+                            }
+                        }
+                    },
+                    onCancel = { ask(null) },
+                )
             }
 
             val (state, tint) = if (gone != null) "dropped: ${gone.name.lowercase()}" to gone.color else when (card.lane) {

@@ -948,9 +948,10 @@ phone reads a newer server; the `wire` number did not move.
 
 Words said to a card stay that card's: what was typed for one survives a turn
 of the phone, and is dropped when Android ends the app in the background and
-another card is opened. Why the desk refused something stays on the screen
-until the next thing you do; why the desk is not heard from stays until it is.
-Words on their way when the app is left are still sent.
+another card is opened. Words on their way when the app is left are still
+sent, and are not brought back later: the desk may have them. Why the desk
+refused something stays on the screen until the next thing you do; why the
+desk is not heard from stays until it is, by any answer.
 
 The phone keeps the last `Glance` with the time it came. The widget always
 shows that time. When a look at the desk fails, the desk cannot read its list,

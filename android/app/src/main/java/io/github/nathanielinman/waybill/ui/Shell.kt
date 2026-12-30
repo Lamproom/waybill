@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -99,7 +100,10 @@ fun Tabs(screen: Screen, tab: String, onTab: (String) -> Unit) {
 @Composable
 fun SlashLine(screen: Screen, openCard: String?, acts: Acts, status: Status) {
     val c = LocalColors.current
-    var text by rememberSaveable { mutableStateOf("") }
+    // What is on its way when Android ends the app is not kept: the desk may
+    // have it by then, and saying it again would do it twice.
+    var sent by remember { mutableStateOf<String?>(null) }
+    var text by rememberSaveable(stateSaver = Saver<String, String>({ if (it == sent) "" else it }, { it })) { mutableStateOf("") }
     val words = text.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
     val found = if (words.isEmpty() || openCard != null) emptyList() else
         screen.snapshot.cards.filter { card -> card.open && words.all { w -> card.title.lowercase().contains(w) || card.project.lowercase().contains(w) || card.uuid.startsWith(w) } }.take(4)
@@ -135,9 +139,15 @@ fun SlashLine(screen: Screen, openCard: String?, acts: Acts, status: Status) {
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = {
-                        val sent = text
-                        // Kept until the desk has it.
-                        if (sent.isNotBlank()) acts.say(sent.trim(), openCard) { went -> if (went && text == sent) text = "" }
+                        val said = text
+                        // Stays in sight until the desk has it.
+                        if (said.isNotBlank() && said != sent) {
+                            sent = said
+                            acts.say(said.trim(), openCard) { went ->
+                                sent = null
+                                if (went && text == said) text = ""
+                            }
+                        }
                     }),
                     modifier = Modifier.fillMaxWidth(),
                 )

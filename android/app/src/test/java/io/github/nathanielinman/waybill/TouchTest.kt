@@ -202,6 +202,49 @@ class TouchTest {
         compose.onNodeWithText("a long story").assertExists()
     }
 
+    /** Said just before Android ends the app: the desk has it, and Send again would say it twice. */
+    @Test
+    fun wordsOnTheirWayAreNotBroughtBack() {
+        val tester = StateRestorationTester(compose)
+        var open by mutableStateOf<String?>(null)
+        val heard = Heard()
+        tester.setContent {
+            WaybillTheme(Colors.from(demo.palette)) { Shell(demo, "desk", {}, open, open?.let { Fixtures.pages[it] }, heard, {}) }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("new buy a longer cable")
+        compose.onNode(hasSetTextAction()).performImeAction()
+        compose.onNodeWithText("new buy a longer cable").assertExists()
+        tester.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("new buy a longer cable").assertDoesNotExist()
+
+        compose.runOnIdle { open = swiped.uuid }
+        compose.onNodeWithText("Visit").performClick()
+        compose.onNode(prompt("What happened, and what is next")).performTextInput("a long story")
+        compose.onNode(hasSetTextAction() and hasText("a long story")).performImeAction()
+        tester.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("a long story").assertDoesNotExist()
+        assertEquals(listOf("new buy a longer cable", "visit a long story"), heard.said)
+    }
+
+    /** A visit's answer lands while the closing line is being typed. */
+    @Test
+    fun anAnswerClosesOnlyWhatItAnswers() {
+        val answers = mutableListOf<(Boolean) -> Unit>()
+        val desk = object : Acts by Acts.none {
+            override fun say(text: String, card: String?, done: (Boolean) -> Unit) { answers += done }
+        }
+        show { Shell(demo, "desk", {}, swiped.uuid, Fixtures.pages[swiped.uuid], desk, {}) }
+        compose.onNodeWithText("Visit").performClick()
+        compose.onNode(prompt("What happened, and what is next")).performTextInput("tried the lantern")
+        compose.onNode(hasSetTextAction() and hasText("tried the lantern")).performImeAction()
+        compose.onNodeWithText("Done").performClick()
+        compose.onNode(prompt("A closing line, or just Enter")).performTextInput("plays fine now")
+        compose.runOnIdle { answers.single()(true) }
+        compose.onNodeWithText("plays fine now").assertExists()
+    }
+
+    private fun prompt(hint: String) = hasSetTextAction() and hasAnySibling(hasText(hint))
+
     /** Android ends the app in the background; it comes back with no card open, and another one is. */
     @Test
     fun wordsForOneCardAreNotHandedToAnother() {
