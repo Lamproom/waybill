@@ -12,17 +12,18 @@ window.waybill.board-window { background: @wb_window; }
 .page { background: @wb_window; }
 
 .num { font-feature-settings: "tnum"; }
-.small { font-size: 12px; }
+.small { font-size: 0.92em; }
 .accent { color: @ba_accent; }
 .plain { color: @ba_dim; }
 .done { color: @ba_dim; }
 
 /* ---- header ---- */
+window.waybill.board-window .header { background: @ba_rail; }
 .header {
   padding: 12px 20px 10px 20px;
   border-bottom: 1px solid @ba_border;
 }
-.lamp { font-size: 11.5px; }
+.lamp { font-size: 0.88em; }
 
 .header .tabs button {
   background: transparent;
@@ -47,7 +48,7 @@ window.waybill.board-window { background: @wb_window; }
 }
 
 .key {
-  font-size: 11px;
+  font-size: 0.85em;
   font-weight: bold;
   color: @ba_bright;
   background: @ba_tile;
@@ -61,7 +62,7 @@ window.waybill.board-window { background: @wb_window; }
   margin: 10px 20px 0 20px;
   padding: 10px 14px;
   border-radius: 10px;
-  font-size: 13px;
+  font-size: 1.00em;
   color: @ba_bright;
   background: alpha(@ba_stop, 0.14);
   border: 1px solid alpha(@ba_stop, 0.45);
@@ -69,11 +70,12 @@ window.waybill.board-window { background: @wb_window; }
 
 .middle { padding: 12px 20px 0 20px; }
 
+window.waybill.board-window .footer { background: @ba_rail; }
 .footer {
   padding: 10px 20px 12px 20px;
   border-top: 1px solid @ba_border;
-  font-size: 12px;
 }
+.footer .question, .footer label:not(.key) { font-size: 0.92em; }
 .question { color: @ba_fg; }
 
 /* ---- shared pieces ---- */
@@ -83,9 +85,9 @@ window.waybill.board-window { background: @wb_window; }
   padding: 14px 16px;
 }
 .tile:hover { background: @ba_tile; }
-.tile-title { font-weight: bold; color: @ba_bright; font-size: 14px; }
+.tile-title { font-weight: bold; color: @ba_bright; font-size: 1.08em; }
 .section {
-  font-size: 11.5px;
+  font-size: 0.88em;
   font-weight: bold;
   letter-spacing: 1.2px;
   margin-top: 10px;
@@ -93,7 +95,7 @@ window.waybill.board-window { background: @wb_window; }
 }
 
 .chip {
-  font-size: 11px;
+  font-size: 0.85em;
   font-weight: bold;
   padding: 1px 8px;
   border-radius: 6px;
@@ -116,7 +118,7 @@ window.waybill.board-window { background: @wb_window; }
 .chip.pri-h { color: @ba_stop; background: alpha(@ba_stop, 0.18); border-color: alpha(@ba_stop, 0.5); }
 .chip.pri-m { color: @ba_fg; }
 .chip.pri-l { color: @ba_dim; background: transparent; border-color: alpha(@ba_fg, 0.16); }
-.project { color: @ba_dim; font-size: 12.5px; }
+.project { color: @ba_dim; font-size: 0.96em; }
 
 button.row, button.card, button.ghost {
   background-image: none;
@@ -135,7 +137,7 @@ button.ghost {
   border-radius: 8px;
   padding: 3px 11px;
   color: @ba_dim;
-  font-size: 12px;
+  font-size: 0.92em;
 }
 button.ghost:hover { color: @ba_bright; background: alpha(@ba_fg, 0.06); }
 
@@ -166,7 +168,7 @@ button.row.slim { padding: 6px 11px; border-radius: 9px; }
 /* ---- board ---- */
 .board { padding-bottom: 4px; }
 .lane {
-  background: @ba_well;
+  background: @ba_rail;
   border-radius: 16px;
   padding: 12px 10px 4px 10px;
   min-width: 275px;
@@ -182,7 +184,7 @@ button.row.slim { padding: 6px 11px; border-radius: 9px; }
   padding: 0 8px;
 }
 .lane-list { padding: 2px 0 10px 0; }
-.sub-head { padding: 12px 4px 0 4px; font-size: 12px; }
+.sub-head { padding: 12px 4px 0 4px; font-size: 0.92em; }
 
 button.card {
   background: @ba_tile;
@@ -231,7 +233,7 @@ button.card.selected:hover {
 button.filter {
   background-image: none; background: transparent; box-shadow: none; min-height: 0;
   border: 1px solid @ba_border; border-radius: 999px; padding: 3px 12px;
-  color: @ba_fg; font-size: 12px; font-weight: bold;
+  color: @ba_fg; font-size: 0.92em; font-weight: bold;
 }
 button.filter:hover { background: alpha(@ba_fg, 0.07); }
 button.filter.done { color: @ba_go; }
@@ -245,13 +247,13 @@ button.filter.active { border-color: currentColor; background: alpha(@ba_fg, 0.1
 .chip.invalid { color: @wb_invalid; background: alpha(@wb_invalid, 0.15); border-color: alpha(@wb_invalid, 0.48); }
 .chip.duplicate { color: @wb_duplicate; background: alpha(@wb_duplicate, 0.15); border-color: alpha(@wb_duplicate, 0.48); }
 .chip.dropped { color: @ba_dim; background: transparent; border-color: alpha(@ba_fg, 0.24); }
-.card-title { color: @ba_bright; font-size: 14px; font-weight: bold; }
+.card-title { color: @ba_bright; font-size: 1.08em; font-weight: bold; }
 
 /* ---- desk ---- */
-.headline { font-size: 25px; font-weight: bold; color: @ba_bright; padding: 4px 2px; }
-.big { font-size: 25px; font-weight: bold; }
-.glyph { font-size: 17px; }
-.fact { font-size: 28px; font-weight: bold; color: @ba_bright; }
+.headline { font-size: 1.92em; font-weight: bold; color: @ba_bright; padding: 4px 2px; }
+.big { font-size: 1.92em; font-weight: bold; }
+.glyph { font-size: 1.31em; }
+.fact { font-size: 2.15em; font-weight: bold; color: @ba_bright; }
 .desk-mark {
   background: @ba_well;
   border: 1px solid @ba_border;
@@ -260,7 +262,7 @@ button.filter.active { border-color: currentColor; background: alpha(@ba_fg, 0.1
 }
 
 /* ---- lines ---- */
-.line-name { font-size: 16px; font-weight: bold; color: @ba_bright; }
+.line-name { font-size: 1.23em; font-weight: bold; color: @ba_bright; }
 flowbox.line-flow { padding: 0; }
 flowboxchild { padding: 0; border-radius: 14px; outline: none; background: none; }
 .rail-legend {
@@ -269,7 +271,7 @@ flowboxchild { padding: 0; border-radius: 14px; outline: none; background: none;
   border-radius: 10px;
   padding: 9px 14px;
   margin-bottom: 12px;
-  font-size: 12.5px;
+  font-size: 0.96em;
   color: @ba_dim;
 }
 
@@ -290,7 +292,7 @@ button.row.log-row.selected {
 }
 
 /* ---- pulse ---- */
-.stat { font-size: 34px; font-weight: bold; color: @ba_bright; }
+.stat { font-size: 2.62em; font-weight: bold; color: @ba_bright; }
 .project-row { padding: 4px 0; }
 
 /* ---- card pane ---- */
@@ -302,7 +304,7 @@ button.row.log-row.selected {
   padding: 18px 20px 10px 20px;
   box-shadow: -20px 0 44px rgba(0, 0, 0, 0.58);
 }
-.detail-title { font-size: 19px; font-weight: bold; color: @ba_bright; }
+.detail-title { font-size: 1.46em; font-weight: bold; color: @ba_bright; }
 .facts-card {
   background: @ba_well;
   border: 1px solid @ba_border;
@@ -325,7 +327,7 @@ button.row.log-row.selected {
   border-radius: 9px;
   padding: 10px 13px;
   color: @ba_fg;
-  font-size: 12.5px;
+  font-size: 0.96em;
 }
 .visits { border-left: 2px solid @ba_border; margin-left: 4px; }
 .visit { padding: 6px 0 8px 12px; }
@@ -404,8 +406,8 @@ popover.found > contents {
 
 /* ---- the drawer ---- */
 .panel { padding: 14px 14px 0 14px; }
-.panel .headline { font-size: 17px; padding: 2px; }
-.panel .big { font-size: 19px; }
+.panel .headline { font-size: 1.31em; padding: 2px; }
+.panel .big { font-size: 1.46em; }
 .panel button.row { padding: 8px 11px; }
 .d-mark {
   background: @ba_well;
@@ -423,7 +425,7 @@ popover.found > contents {
 
 /* ---- the Board's projects ---- */
 .board-bar { padding: 0 2px; }
-.bar-legend { font-size: 11.5px; color: @ba_dim; }
+.bar-legend { font-size: 0.88em; color: @ba_dim; }
 .modes { background: @ba_well; border: 1px solid @ba_border; border-radius: 10px; padding: 3px; }
 .modes button {
   background: transparent; background-image: none; border: none; box-shadow: none;
@@ -433,7 +435,7 @@ popover.found > contents {
 .modes button.active { background: @ba_tile_hover; color: @ba_bright; }
 .overview { padding: 6px 0 48px 0; }
 .overview .headline { padding: 4px 2px 0 2px; }
-.overview-sub { font-size: 15px; padding: 0 2px 6px 2px; }
+.overview-sub { font-size: 1.15em; padding: 0 2px 6px 2px; }
 .overview-head { margin-top: 14px; padding: 0 4px; }
 .section.go { color: @ba_go; }
 .section.violet { color: @ba_violet; }
@@ -457,8 +459,8 @@ popover.found > contents {
   border-color: alpha(@ba_accent, 0.65);
   box-shadow: inset 3px 0 0 @ba_accent;
 }
-.glance-name { color: @ba_bright; font-size: 15px; font-weight: bold; }
-.lead-title { color: @ba_fg; font-size: 13.5px; }
+.glance-name { color: @ba_bright; font-size: 1.15em; font-weight: bold; }
+.lead-title { color: @ba_fg; font-size: 1.04em; }
 button.ghost.take { color: @ba_violet; border-color: alpha(@ba_violet, 0.6); }
 button.ghost.take:hover { background: alpha(@ba_violet, 0.14); color: @ba_bright; }
 button.ghost.send { color: @ba_go; border-color: alpha(@ba_go, 0.5); }
@@ -467,8 +469,8 @@ button.ghost.send:hover { background: alpha(@ba_go, 0.12); color: @ba_go; }
 /* ---- Tab 0: Now (Signal Board) ---- */
 .now-page { padding: 10px 0 36px 0; }
 .bold-text { font-weight: bold; }
-.section-inline { font-size: 10.5px; font-weight: bold; letter-spacing: 1px; }
-.pip { font-size: 11px; }
+.section-inline { font-size: 0.82em; font-weight: bold; letter-spacing: 1px; }
+.pip { font-size: 0.85em; }
 .pip.go { color: @ba_go; }
 .pip.accent { color: @ba_accent; }
 .pip.violet { color: @ba_violet; }
@@ -515,13 +517,13 @@ button.ghost.send:hover { background: alpha(@ba_go, 0.12); color: @ba_go; }
   background: mix(@ba_tile, @ba_burn, 0.13);
   border-color: alpha(@ba_burn, 0.62);
 }
-.hero-kicker { font-size: 11px; font-weight: bold; letter-spacing: 1px; }
+.hero-kicker { font-size: 0.85em; font-weight: bold; letter-spacing: 1px; }
 .hero-kicker.violet { color: @ba_violet; }
 .hero-kicker.go { color: @ba_go; }
 .hero-kicker.caution { color: @ba_caution; }
 .hero-kicker.stop { color: @ba_stop; }
 .hero-kicker.burn { color: @ba_burn; }
-.hero-title { font-size: 20px; font-weight: bold; color: @ba_bright; }
+.hero-title { font-size: 1.54em; font-weight: bold; color: @ba_bright; }
 
 button.act.stop {
   color: @ba_bright;
@@ -565,7 +567,7 @@ button.ghost.link-btn:hover { color: @ba_bright; background: transparent; }
   background: alpha(@ba_go, 0.16);
   border: 1.5px solid @ba_go;
   color: @ba_go;
-  font-size: 22px;
+  font-size: 1.69em;
   font-weight: bold;
 }
 
@@ -579,11 +581,11 @@ button.ghost.link-btn:hover { color: @ba_bright; background: transparent; }
 .now-card.violet { border-top-color: @ba_violet; }
 .now-card.go { border-top-color: @ba_go; }
 .now-card.caution { border-top-color: @ba_caution; }
-.now-kicker { font-size: 11px; font-weight: bold; letter-spacing: 0.9px; }
+.now-kicker { font-size: 0.85em; font-weight: bold; letter-spacing: 0.9px; }
 .now-kicker.violet { color: @ba_violet; }
 .now-kicker.go { color: @ba_go; }
 .now-kicker.caution { color: @ba_caution; }
-.now-title { font-size: 15px; font-weight: bold; color: @ba_bright; }
+.now-title { font-size: 1.15em; font-weight: bold; color: @ba_bright; }
 .now-well {
   background: @ba_well;
   border: 1px solid alpha(@ba_border, 0.8);
@@ -624,96 +626,3 @@ button.row.tick-pill.stale {
   background: alpha(@ba_burn, 0.12);
   border-color: alpha(@ba_burn, 0.48);
 }
-
-/* ---- bar-anchor v0.7.0 scale presets (board window + drawer) ---- */
-window.drawer.scale-comfort .panel { padding: 16px 16px 0 16px; }
-window.drawer.scale-comfort .panel .headline { font-size: 19.5px; }
-window.drawer.scale-comfort .panel .big { font-size: 22px; }
-window.drawer.scale-comfort .small { font-size: 13px; }
-window.drawer.scale-comfort .chip { font-size: 12px; padding: 1.5px 8px; }
-window.drawer.scale-comfort .project { font-size: 13.5px; }
-window.drawer.scale-comfort .section { font-size: 12.5px; }
-window.drawer.scale-comfort .key { font-size: 12px; }
-window.drawer.scale-comfort .row-title { font-size: 16px; }
-window.drawer.scale-comfort .card-title { font-size: 15.5px; }
-window.drawer.scale-comfort .detail-title { font-size: 21px; }
-window.drawer.scale-comfort .headline { font-size: 28px; }
-window.drawer.scale-comfort .big { font-size: 28px; }
-window.drawer.scale-comfort .glyph { font-size: 19px; }
-window.drawer.scale-comfort .fact { font-size: 31px; }
-window.drawer.scale-comfort .stat { font-size: 38px; }
-window.drawer.scale-comfort .line-name { font-size: 18px; }
-window.drawer.scale-comfort .glance-name { font-size: 17px; }
-window.drawer.scale-comfort .lead-title { font-size: 15px; }
-window.drawer.scale-comfort .overview-sub { font-size: 16.5px; }
-window.drawer.scale-comfort .tile-title { font-size: 15.5px; }
-window.drawer.scale-comfort .note-head { font-size: 15.5px; }
-window.drawer.scale-comfort .note-text { font-size: 14.5px; }
-window.drawer.scale-comfort .code { font-size: 13.5px; }
-window.drawer.scale-comfort .banner { font-size: 14.5px; }
-window.drawer.scale-comfort .sub-head { font-size: 13px; }
-window.drawer.scale-comfort .footer { font-size: 13px; }
-window.drawer.scale-comfort .header .tabs button { font-size: 14.5px; padding: 7px 13px; }
-window.drawer.scale-comfort .modes button { font-size: 14px; padding: 5px 15px; }
-window.drawer.scale-comfort button.filter { font-size: 13px; padding: 4px 13px; }
-window.drawer.scale-comfort button.ghost { font-size: 13px; padding: 4px 12px; }
-window.drawer.scale-comfort button.act { font-size: 14px; padding: 5px 11px; }
-window.drawer.scale-comfort .time { min-width: 54px; }
-window.drawer.scale-comfort .mark { min-width: 18px; }
-window.drawer.scale-comfort .drawer-why { padding-left: 50px; }
-window.drawer.scale-comfort .panel .options { padding-left: 50px; }
-window.drawer.scale-comfort .options { padding-left: 94px; }
-window.drawer.scale-comfort .bar-legend { font-size: 13px; }
-window.drawer.scale-comfort .lane { min-width: 300px; }
-window.drawer.scale-comfort .rail-legend { font-size: 14px; }
-window.drawer.scale-comfort .hero-title { font-size: 22.5px; }
-window.drawer.scale-comfort .hero-kicker { font-size: 12px; }
-window.drawer.scale-comfort .now-kicker { font-size: 12px; }
-window.drawer.scale-comfort .now-title { font-size: 16.5px; }
-window.drawer.scale-comfort .section-inline { font-size: 11.5px; }
-
-window.drawer.scale-large .panel { padding: 18px 18px 0 18px; }
-window.drawer.scale-large .panel .headline { font-size: 21px; }
-window.drawer.scale-large .panel .big { font-size: 24px; }
-window.drawer.scale-large .small { font-size: 14px; }
-window.drawer.scale-large .chip { font-size: 13px; padding: 2px 9px; }
-window.drawer.scale-large .project { font-size: 14.5px; }
-window.drawer.scale-large .section { font-size: 13px; }
-window.drawer.scale-large .key { font-size: 12.5px; }
-window.drawer.scale-large .row-title { font-size: 17px; }
-window.drawer.scale-large .card-title { font-size: 16px; }
-window.drawer.scale-large .detail-title { font-size: 22px; }
-window.drawer.scale-large .headline { font-size: 30px; }
-window.drawer.scale-large .big { font-size: 30px; }
-window.drawer.scale-large .glyph { font-size: 21px; }
-window.drawer.scale-large .fact { font-size: 33px; }
-window.drawer.scale-large .stat { font-size: 40px; }
-window.drawer.scale-large .line-name { font-size: 19px; }
-window.drawer.scale-large .glance-name { font-size: 18px; }
-window.drawer.scale-large .lead-title { font-size: 15.5px; }
-window.drawer.scale-large .overview-sub { font-size: 17px; }
-window.drawer.scale-large .tile-title { font-size: 16.5px; }
-window.drawer.scale-large .note-head { font-size: 16.5px; }
-window.drawer.scale-large .note-text { font-size: 15.5px; }
-window.drawer.scale-large .code { font-size: 14px; }
-window.drawer.scale-large .banner { font-size: 15px; }
-window.drawer.scale-large .sub-head { font-size: 14px; }
-window.drawer.scale-large .footer { font-size: 13.5px; }
-window.drawer.scale-large .header .tabs button { font-size: 15px; padding: 7px 14px; }
-window.drawer.scale-large .modes button { font-size: 14.5px; padding: 5px 16px; }
-window.drawer.scale-large button.filter { font-size: 13.5px; padding: 5px 14px; }
-window.drawer.scale-large button.ghost { font-size: 14px; padding: 5px 13px; }
-window.drawer.scale-large button.act { font-size: 15px; padding: 6px 12px; }
-window.drawer.scale-large .time { min-width: 58px; }
-window.drawer.scale-large .mark { min-width: 20px; }
-window.drawer.scale-large .drawer-why { padding-left: 56px; }
-window.drawer.scale-large .panel .options { padding-left: 56px; }
-window.drawer.scale-large .options { padding-left: 102px; }
-window.drawer.scale-large .bar-legend { font-size: 14px; }
-window.drawer.scale-large .lane { min-width: 320px; }
-window.drawer.scale-large .rail-legend { font-size: 15px; }
-window.drawer.scale-large .hero-title { font-size: 24px; }
-window.drawer.scale-large .hero-kicker { font-size: 12.5px; }
-window.drawer.scale-large .now-kicker { font-size: 12.5px; }
-window.drawer.scale-large .now-title { font-size: 17.5px; }
-window.drawer.scale-large .section-inline { font-size: 12px; }
