@@ -634,7 +634,8 @@ taken, so an ask carries that **pick**: `--pick O` (with `--why TEXT`) puts
 O first in the list, marked `(pick)`, with a `Why:` line under the list.
 A choice that really needs the user's judgment says so instead with `--open
 --why TEXT`, written as an `Open:` line. An ask with neither is refused.
-That line ends the list: bullets added under it later are not options.
+Whatever is said under the options ends the list: bullets added below it
+later are not options.
 
 ```markdown
 ## Options

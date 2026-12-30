@@ -46,11 +46,19 @@ fn bullet(line: &str) -> Option<(u8, Option<bool>, &str)> {
     Some(((indent / 2).min(3) as u8, check, text))
 }
 
+/// Whether a line opens or closes a block of code. One whose backticks close
+/// on the line itself ("```make``` fails") is text.
+fn fence(line: &str) -> bool {
+    line.trim_start()
+        .strip_prefix("```")
+        .is_some_and(|rest| !rest.trim_start_matches('`').contains('`'))
+}
+
 pub fn parse(md: &str) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
     let mut code: Option<String> = None;
     for line in md.lines() {
-        if line.trim_start().starts_with("```") {
+        if fence(line) {
             match code.take() {
                 Some(c) => out.push(Block::Code(c.trim_end().to_string())),
                 None => code = Some(String::new()),
@@ -129,7 +137,8 @@ pub const PICK_MARK: &str = "(pick)";
 /// ```
 ///
 /// A question with no pick says so with `Open: <why>` in place of `Why:`.
-/// Either line ends the list: bullets under it were added later.
+/// Whatever is said under the options ends the list: bullets below it were
+/// added later.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Choices {
     /// The options, without the pick's mark.
@@ -142,20 +151,19 @@ pub struct Choices {
 
 pub fn choices(md: &str) -> Choices {
     let mut out = Choices::default();
-    let mut inside = false;
+    let (mut inside, mut ended) = (false, false);
     for block in parse(md) {
+        ended |= !matches!(block, Block::Bullet { .. }) && !out.options.is_empty();
         match block {
             Block::Heading(_, t) => {
                 inside = t.trim().eq_ignore_ascii_case("options");
                 // A later ask is a new question: the earlier one's options
                 // and pick are history.
                 if inside {
-                    out = Choices::default();
+                    (out, ended) = (Choices::default(), false);
                 }
             }
-            Block::Bullet { text, depth: 0, .. }
-                if inside && out.why.is_none() && out.open.is_none() =>
-            {
+            Block::Bullet { text, depth: 0, .. } if inside && !ended => {
                 let text = text.trim();
                 match text.strip_suffix(PICK_MARK) {
                     Some(o) if out.pick.is_none() => {
@@ -269,7 +277,7 @@ fn forks(lines: &[&str]) -> Vec<(HeadsUp, usize)> {
     let mut out: Vec<(HeadsUp, usize)> = Vec::new();
     let (mut at, mut code) = (At::Outside, false);
     for (i, line) in lines.iter().enumerate() {
-        if line.trim_start().starts_with("```") {
+        if fence(line) {
             code = !code;
             if at == At::Options {
                 at = At::After;
@@ -525,6 +533,7 @@ mod tests {
             "- Ported the tables\n",
             "Kept the old endpoint for now.\n",
             "```sh\n# first the deps\nmake deps\n```\n",
+            "```cargo test``` fails on CI.\n",
             "```\nKept 2026-11-30.\nnever closed",
         ] {
             let md = format!("{fork}\n{added}\n## Later\n\n- not one\n");
@@ -532,6 +541,9 @@ mod tests {
             assert_eq!(h.len(), 1, "{added}");
             assert_eq!(h[0].options, ["Half to even", "Odd cent"], "{added}");
             assert_eq!(h[0].closed, None, "{added}");
+            let above = format!("{added}\n{fork}");
+            let hidden = added.contains("never closed");
+            assert_eq!(heads_ups(&above).is_empty(), hidden, "{added}");
             let kept = close_heads_up(&md, &h[0], "Kept 2026-11-30.").unwrap();
             assert!(kept.contains(added.trim_end()), "{kept}");
             assert!(heads_ups(&kept)[0].closed.is_some(), "{kept}");
@@ -594,6 +606,15 @@ mod tests {
         let md = "# Pick the rule\n\nContext.\n\n## Options\n\n- Keep 4 s\n- Lower it\n  to 2 s\n\n## Decided\n\n- Keep 4 s\n";
         assert_eq!(options(md), ["Keep 4 s", "Lower it to 2 s"]);
         assert!(options("# No choices here\n- a bullet\n").is_empty());
+        // A reason above the list does not end it; whatever comes after does.
+        let c = choices(
+            "## Options\n\nWhy: it is cheap.\n\n- A (pick)\n- B\n\nProgress:\n\n- ported the tables\n",
+        );
+        assert_eq!(c.options, ["A", "B"]);
+        assert_eq!(
+            (c.pick.as_deref(), c.why.as_deref()),
+            (Some("A"), Some("it is cheap."))
+        );
     }
 
     #[test]
