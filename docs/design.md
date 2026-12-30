@@ -814,12 +814,14 @@ acts on the list calls these, so a new button or word is added once.
 
 Actions run on a worker thread and come back as one line in the footer; the
 list is reread at once. While the user is typing in the pane, or Drop's
-reasons are open, a reread does not rebuild it. What was typed (a prompt, the
-note, a new task) stays until the action it was sent with has gone through,
-and any other action leaves it alone. A note's draft is kept with its card
-until it is saved or cancelled: open another card, log a visit, and the editor
-is there again when the card is. An answer that comes back takes the keyboard
-only if the user has not taken it out of the pane. A note saved over one that changed
+reasons are open, a reread does not rebuild it. What is typed on a card (the
+line a button asks for, or the note) is kept with it until the action it was
+sent with has gone through, or until Esc or Cancel: open another card, log a
+visit, and it is there again when the card is. So is a new task that another
+card was opened over, when `n` is pressed again. An answer that comes back
+clears away only what it answers, and never while the user is typing in it. It
+moves the keyboard only when that rests on the pane, to a line that did not go
+through. A note saved over one that changed
 meanwhile keeps what was added to its end and refuses anything else. The
 demo list and a saved snapshot are read-only.
 

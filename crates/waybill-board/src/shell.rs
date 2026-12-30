@@ -681,9 +681,8 @@ impl Shell {
             Msg::Refresh => self.refresh_card(),
             Msg::Reopen => {
                 let opened = self.opened.borrow().clone();
-                match opened {
-                    Some(uuid) if !uuid.is_empty() => self.open(&uuid),
-                    _ => self.close(),
+                if let Some(uuid) = opened.filter(|u| !u.is_empty()) {
+                    self.open(&uuid);
                 }
             }
             Msg::Close => self.close(),
@@ -995,11 +994,18 @@ impl Shell {
     }
 
     fn close(self: &Rc<Self>) {
-        self.opened.borrow_mut().take();
+        if self.opened.borrow_mut().take().as_deref() == Some("") {
+            self.detail.drop_new();
+        }
         self.detail.leave();
         self.reveal.set_reveal_child(false);
         ui::mark_selected(&self.stack, None);
-        self.page.grab_focus();
+        // The keyboard stays where the user has put it meanwhile, on the `/`
+        // line for one.
+        let pane = &self.detail.root;
+        if ui::focus_of(pane).is_none_or(|f| f == *pane || f.is_ancestor(pane)) {
+            self.page.grab_focus();
+        }
         self.find_again();
     }
 
