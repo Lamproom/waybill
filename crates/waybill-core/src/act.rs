@@ -226,11 +226,11 @@ pub const REF_FIELD: [&str; 1] = ["uda.ref.type=string"];
 /// Refuses a write of fields the taskrc does not define.
 fn fields_ready(cfg: &Config, fields: &[&str], what: &str) -> anyhow::Result<()> {
     let pairs: Vec<(&str, &str)> = fields.iter().filter_map(|l| l.split_once('=')).collect();
-    let mut c = crate::load::command(cfg)?;
-    c.arg("_get");
-    c.args(pairs.iter().map(|(key, _)| format!("rc.{key}")));
+    let keys: Vec<String> = pairs.iter().map(|(key, _)| format!("rc.{key}")).collect();
+    let mut asked = vec!["_get"];
+    asked.extend(keys.iter().map(String::as_str));
     // One line with every value; a missing one leaves its place empty.
-    let got = crate::load::run(c)?;
+    let got = crate::load::ask(cfg, &asked)?;
     let want: Vec<&str> = pairs.iter().map(|(_, want)| *want).collect();
     if got.trim_end_matches(['\n', '\r']) != want.join(" ") {
         bail!(

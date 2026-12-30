@@ -1143,6 +1143,8 @@ fn a_list_that_has_gone_is_not_an_empty_one() {
     assert!(board.error.is_some());
     // Where it was is still known, so it can be watched for.
     assert_eq!(waybill_core::load::data_dir(&desk.cfg), Some(data.clone()));
+    // The settings are there all the same: the first task may have a marker.
+    waybill_core::act::drop_fields_ready(&desk.cfg).unwrap();
     assert!(!data.exists(), "looking made one");
     std::fs::rename(dir.join("elsewhere"), &data).unwrap();
     assert_eq!(desk.snapshot_light(now).unwrap().cards.len(), 1);

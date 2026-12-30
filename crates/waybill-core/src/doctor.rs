@@ -7,6 +7,7 @@
 //! adds the checks that need the compositor and prints them.
 
 use crate::config::Config;
+use crate::load::ask;
 use crate::paths::tilde;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -98,26 +99,6 @@ pub fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
         parts.next().flatten()?,
         parts.next().flatten().unwrap_or(0),
     ))
-}
-
-/// `task <args>`, through `task.command`. Taskwarrior makes a database
-/// wherever it finds none, whatever it is asked, so where there is no list
-/// it is asked again with an empty folder of its own to put one in.
-fn ask(cfg: &Config, args: &[&str]) -> anyhow::Result<String> {
-    let mut c = crate::load::command_on_a_list(cfg)?;
-    c.args(args);
-    match crate::load::read(c) {
-        Err(e) if crate::load::no_list(&e).is_some() => {
-            let own = std::env::temp_dir().join(format!("waybill-no-list-{}", std::process::id()));
-            let mut c = crate::load::command(cfg)?;
-            c.arg(format!("rc.data.location={}", own.display()));
-            c.args(args);
-            let said = crate::load::read(c);
-            let _ = std::fs::remove_dir_all(&own);
-            said
-        }
-        said => said,
-    }
 }
 
 /// `task _get <name>`. Empty when unset.

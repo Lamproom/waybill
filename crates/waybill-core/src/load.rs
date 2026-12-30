@@ -155,6 +155,27 @@ pub(crate) fn or_no_list(said: anyhow::Result<String>) -> anyhow::Result<String>
     })
 }
 
+/// `task <args>`, for what does not need a list, like a setting. Taskwarrior
+/// makes a database wherever it finds none, whatever it is asked, so where
+/// there is no list it is asked again with an empty folder of its own to put
+/// one in.
+pub(crate) fn ask(cfg: &Config, args: &[&str]) -> anyhow::Result<String> {
+    let mut c = command_on_a_list(cfg)?;
+    c.args(args);
+    match read(c) {
+        Err(e) if no_list(&e).is_some() => {
+            let own = std::env::temp_dir().join(format!("waybill-no-list-{}", std::process::id()));
+            let mut c = command(cfg)?;
+            c.arg(format!("rc.data.location={}", own.display()));
+            c.args(args);
+            let said = read(c);
+            let _ = std::fs::remove_dir_all(&own);
+            said
+        }
+        said => said,
+    }
+}
+
 /// The database Taskwarrior says it could not open.
 fn no_list_in(said: &str) -> Option<PathBuf> {
     const DB: &str = "taskchampion.sqlite3";
