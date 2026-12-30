@@ -393,7 +393,10 @@ impl Drawer {
         }
         self.headline.set_markup(&text);
 
-        let on = self.on_row().map(|i| self.rows.borrow()[i].uuid.clone());
+        // Read again under the keyboard, it stays on the row or the option it
+        // was on. When that one is gone the keyboard is on nothing: on the
+        // next row, the digit meant for this one would settle that.
+        let place = ui::Place::of(&self.scroll, None);
         self.rows.borrow_mut().clear();
         ui::clear(&self.list);
         let drawer = plan::drawer(&s);
@@ -440,6 +443,7 @@ impl Drawer {
                         }
                     }
                     b.set_tooltip_text(Some(option));
+                    ui::named(&b, "option", &format!("{}:{option}", c.uuid));
                     let (tx, uuid, choice) = (self.tx.clone(), c.uuid.clone(), option.clone());
                     b.connect_clicked(move |_| {
                         let _ =
@@ -469,10 +473,7 @@ impl Drawer {
             hints.splice(0..0, [("\u{2191}\u{2193}", "pick"), ("Enter", "open")]);
         }
         self.footer.set_hints(&hints);
-        // Read again under the keyboard, it stays on the card it was on.
-        if let Some(r) = rows.iter().find(|r| Some(&r.uuid) == on.as_ref()) {
-            r.button.grab_focus();
-        }
+        place.restore();
 
         let n = p.days.len();
         let done: Vec<f64> = p
@@ -543,6 +544,7 @@ impl Drawer {
         line.append(&mid);
         let b = ui::row_button(&line, &["row"]);
         b.set_tooltip_text(Some("Open it on the board"));
+        ui::named(&b, "row", &c.uuid);
         let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
         b.connect_clicked(move |_| {
             let _ = tx.send_blocking(Msg::Open(uuid.clone()));

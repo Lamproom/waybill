@@ -866,7 +866,7 @@ running"), with the projects to send in its tooltip, and an `Open board` button 
 headline, then decisions with their rationale (`Why the pick:` or `Left to you:`) and up to three option buttons (stacked when labels are long or there are three), then the
 user's tasks by what they free, each with a recessed mark badge and a one-line `then:` summary of what it unblocks. The arrows (or `j` and `k`) walk the rows, Enter opens the one the keyboard is
 on, and on a decision `1` to `3` settle it with that option; a digit does
-nothing anywhere else. The shared footer shows those keys and action toasts. A
+nothing anywhere else, nor once the card it was on has left the list. The shared footer shows those keys and action toasts. A
 click on a row opens the board on that card (`waybill-board --card <uuid>`).
 Esc closes the drawer and `b` opens the board.
 Under a compositor without layer-shell it opens as a plain window.
