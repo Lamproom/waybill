@@ -8,7 +8,8 @@ import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLEncoder
 import java.net.UnknownHostException
-import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -207,8 +208,11 @@ class Api(private val pairing: Pairing) {
             throw Unreachable("The desk took too long to answer.", e, sent)
         } catch (e: ApiError) {
             throw e
-        } catch (e: SSLException) {
-            // Says what is wrong with the certificate.
+        } catch (e: SSLHandshakeException) {
+            // These two say what is wrong with the certificate. Any other from
+            // TLS is a connection that broke.
+            throw e
+        } catch (e: SSLPeerUnverifiedException) {
             throw e
         } catch (e: IOException) {
             throw Unreachable(if (sent) "The desk hung up without an answer." else "Can't reach the desk.", e, sent)
