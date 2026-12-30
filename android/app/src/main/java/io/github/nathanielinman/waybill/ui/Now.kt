@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.nathanielinman.waybill.LocalColors
 import io.github.nathanielinman.waybill.NowHero
+import io.github.nathanielinman.waybill.QueueItem
 import io.github.nathanielinman.waybill.RoomCounts
 import io.github.nathanielinman.waybill.Screen
 import io.github.nathanielinman.waybill.SendMove
@@ -73,6 +74,9 @@ private fun RoomStrip(room: RoomCounts) {
     ) {
         if (room.alarms > 0) {
             T("●${room.alarms} alarm", Type.small, c.bad, bold = true)
+        }
+        if (room.external > 0) {
+            T("◈${room.external} ext", Type.small, c.accent, bold = true)
         }
         if (room.stale > 0) {
             T("✕${room.stale} stale", Type.small, c.orange, bold = true)
@@ -113,9 +117,11 @@ private fun HeroCard(screen: Screen, hero: NowHero, hasNext: Boolean, onSkip: ()
     val context = LocalContext.current
     var copied by remember(hero.go) { mutableStateOf(false) }
 
+    val queueItem = if (hero.kind == "queue") screen.now.queue.firstOrNull { it.id == hero.id } else null
     val card = hero.uuid?.let(screen::card) ?: hero.lead?.let(screen::card)
     val accent = when (hero.kind) {
         "alarm" -> c.bad
+        "queue" -> if (queueItem?.urgent == true) c.bad else c.accent
         "stale" -> c.orange
         "pick", "heads_up", "call" -> c.violet
         "send", "resume" -> c.ok
@@ -123,6 +129,7 @@ private fun HeroCard(screen: Screen, hero: NowHero, hasNext: Boolean, onSkip: ()
     }
     val kicker = when (hero.kind) {
         "alarm" -> "● ALARM · FIX FIRST"
+        "queue" -> if (queueItem?.urgent == true) "◈ SIGNAL BOX · TOUCH NEEDED" else "◈ 10-MIN QUEUE · ~${queueItem?.est_mins ?: 5}m"
         "stale" -> "✕ STALE SESSION"
         "resume" -> "▶ RESUME YOUR START"
         "pick" -> "◆ DO THIS NEXT · 5s"
@@ -133,10 +140,12 @@ private fun HeroCard(screen: Screen, hero: NowHero, hasNext: Boolean, onSkip: ()
     }
     val title = when (hero.kind) {
         "send" -> "Send an agent to ${hero.project.orEmpty()} (${hero.ready} ready)"
+        "queue" -> queueItem?.title ?: "External queue item"
         else -> card?.title ?: hero.option.orEmpty()
     }
     val sub = when (hero.kind) {
         "alarm" -> card?.let { "opened ${ago(s.now - it.entry)} · red lamp active" }
+        "queue" -> queueItem?.detail?.takeIf { it.isNotEmpty() }
         "stale" -> card?.hold?.who?.takeIf { it.isNotEmpty() }?.let { "left by $it" }
         "pick" -> card?.why?.let { "Why: $it" }
         "heads_up" -> card?.heads_ups?.firstOrNull()?.let { "went ahead with ${it.pick}" }
@@ -148,6 +157,7 @@ private fun HeroCard(screen: Screen, hero: NowHero, hasNext: Boolean, onSkip: ()
     }
     val primaryLabel = when (hero.kind) {
         "alarm", "resume", "call" -> "Open card"
+        "queue" -> if (queueItem?.url != null) queueItem.action_label.ifEmpty { "Open" } else "Act on desktop"
         "stale" -> "Stop task"
         "pick" -> "Take: ${hero.option.orEmpty()}"
         "heads_up" -> "Keep picks"
@@ -157,6 +167,11 @@ private fun HeroCard(screen: Screen, hero: NowHero, hasNext: Boolean, onSkip: ()
     val onPrimary: () -> Unit = {
         when (hero.kind) {
             "alarm", "resume", "call" -> hero.uuid?.let(acts::open)
+            "queue" -> queueItem?.url?.let { u ->
+                if (u.startsWith("https://") || u.startsWith("http://")) {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u)))
+                }
+            }
             "stale" -> hero.uuid?.let { acts.say("stop", it) }
             "pick" -> if (hero.uuid != null && hero.option != null) acts.say("rule ${hero.option}", hero.uuid)
             "heads_up" -> hero.uuid?.let { acts.say("keep", it) }
@@ -416,6 +431,42 @@ private fun QuickClicksCard(screen: Screen, acts: Acts) {
     }
 }
 
+@Composable
+private fun ExternalQueueCard(items: List<QueueItem>) {
+    val c = LocalColors.current
+    val context = LocalContext.current
+    val urgent = items.any { it.urgent }
+    Tile(border = (if (urgent) c.bad else c.accent).copy(alpha = 0.55f)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            T("◈ 10-Min Queue", Type.tiny.copy(letterSpacing = 0.8.sp), if (urgent) c.bad else c.accent, Modifier.weight(1f), bold = true)
+            T("${items.size} external", Type.small, c.dim)
+        }
+        items.take(4).forEach { q ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(c.well)
+                    .border(1.dp, c.border, RoundedCornerShape(7.dp))
+                    .clickable(enabled = q.url != null) {
+                        q.url?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { u ->
+                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u)))
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    T("${q.source_label}: ${q.title}", Type.small, c.bright, lines = 1)
+                    if (q.detail.isNotEmpty()) T(q.detail, Type.tiny, c.dim, lines = 1)
+                }
+                T("~${q.est_mins}m", Type.tiny, if (q.urgent) c.bad else c.accent, bold = true)
+            }
+        }
+    }
+}
+
 /** Now (Tab 0): zero-thought overview matching the desktop Signal Board. */
 @Composable
 fun NowView(screen: Screen, acts: Acts) {
@@ -492,6 +543,9 @@ fun NowView(screen: Screen, acts: Acts) {
                         }
                     }
                 }
+            }
+            if (n.queue.isNotEmpty()) {
+                item { ExternalQueueCard(n.queue) }
             }
             item {
                 Box(Modifier.alpha(if (dimDeck) 0.5f else 1f)) {

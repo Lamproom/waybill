@@ -1045,7 +1045,7 @@ and it counts recurring tasks, whose next ones Taskwarrior adds only when a
 report runs without `rc.gc=off`. It only reads, makes nothing, and exits 1
 when a check fails.
 
-`waybill-board` takes `--demo`, `--card <uuid>`, `--fullscreen`, `--windowed`
+`waybill-board` takes `--demo`, `--demo-queue`, `--card <uuid>`, `--fullscreen`, `--windowed`
 and `--drawer`, and for
 screenshots `--snapshot <file>`, `--shot <png>`, `--tab <view>`,
 `--open <title text>`, `--do <words>` (type on the `/` line and press Enter),
@@ -1053,3 +1053,17 @@ screenshots `--snapshot <file>`, `--shot <png>`, `--tab <view>`,
 opens Drop's reasons and the duplicate's prompt) and `--size <w>x<h>`. `--shot` draws every chart fully grown, forces the
 size on the page (a headless display may be smaller than the window) and
 exits after one frame.
+
+## External 10-minute queue feeds (`[feeds]`)
+
+`Now` (`tab 0`) and `waybill queue [--demo] [--json]` surface ephemeral,
+read-only human blockers alongside Taskwarrior cards without writing to
+Taskwarrior: pending Signal Box grant asks (`broker_asks_dir`), Switchyard's
+`gh-inbox` probe when unread notifications are reported (`switchyard_state_dir`),
+and optional `[[feeds.custom]]` entries (`json` or `markdown_checks`, file or
+TTL-cached shell-free command). Items rank urgent blockers first (Signal Box
+touch prompts ahead of other urgent items), then by exact integer
+unblocks-per-minute ratio, then unblocks, duration, and wait age. Only
+`http://` and `https://` URLs are accepted for browser actions, and test runs
+with `WAYBILL_RUNTIME_DIR` or `WAYBILL_CONFIG_DIR` overridden skip live XDG
+feed directories unless overridden explicitly.

@@ -26,6 +26,7 @@ pub struct NowView {
     body: gtk::Box,
     hero_box: gtk::Box,
     stale_box: gtk::Box,
+    queue_box: gtk::Box,
     room_box: gtk::Box,
     calm_box: gtk::Box,
     deck: gtk::Box,
@@ -61,6 +62,7 @@ fn quick_key(s: &Snapshot, q: &QuickItem) -> String {
 fn hero_key(s: &Snapshot, h: &Hero) -> String {
     match h {
         Hero::Alarm { uuid } => format!("alarm:{uuid}"),
+        Hero::Queue { id } => format!("queue:{id}"),
         Hero::Stale { uuid } => format!("stale:{uuid}"),
         Hero::Resume { uuid } => format!("resume:{uuid}"),
         Hero::Pick { uuid, option } => format!("pick:{uuid}:{option}:{}", asked(s, uuid)),
@@ -100,6 +102,7 @@ impl NowView {
         let room_box = vbox(0);
         let hero_box = vbox(0);
         let stale_box = vbox(0);
+        let queue_box = vbox(0);
         let calm_box = vbox(10);
         let deck = hbox(12);
         deck.set_homogeneous(true);
@@ -108,6 +111,7 @@ impl NowView {
         body.append(&room_box);
         body.append(&hero_box);
         body.append(&stale_box);
+        body.append(&queue_box);
         body.append(&calm_box);
         body.append(&deck);
         body.append(&ticker);
@@ -123,6 +127,7 @@ impl NowView {
             body,
             hero_box,
             stale_box,
+            queue_box,
             room_box,
             calm_box,
             deck,
@@ -167,6 +172,7 @@ impl NowView {
 
         self.render_room(s, &p);
         self.render_hero();
+        self.render_queue(&p);
         self.render_calm(s, &p);
         self.render_deck(s, &p);
         self.render_ticker(s, &p);
@@ -263,6 +269,18 @@ impl NowView {
     fn execute_hero(&self, h: &Hero) {
         match h {
             Hero::Alarm { uuid } | Hero::Call { uuid } => open(&self.tx, uuid),
+            Hero::Queue { id } => {
+                if let Some(action) = self
+                    .plan
+                    .borrow()
+                    .queue
+                    .iter()
+                    .find(|q| q.id == *id)
+                    .and_then(|q| q.action.clone())
+                {
+                    let _ = self.tx.send_blocking(Msg::RunFeed(action));
+                }
+            }
             Hero::Stale { uuid } => {
                 let _ = self.tx.send_blocking(Msg::Do(Action::Stop(uuid.clone())));
             }
@@ -313,6 +331,14 @@ impl NowView {
 
         if p.room.alarms > 0 {
             pips.append(&group("dot", "stop", p.room.alarms, "alarm", 4));
+        }
+        if p.room.external > 0 {
+            let color = if p.queue.iter().any(|q| q.urgent) {
+                "stop"
+            } else {
+                "accent"
+            };
+            pips.append(&group("dia", color, p.room.external, "external", 4));
         }
         if p.room.stale > 0 {
             pips.append(&group("x", "burn", p.room.stale, "stale", 4));
@@ -394,6 +420,117 @@ impl NowView {
                         "Open card",
                         Some(uuid.clone()),
                     )
+                }
+                Hero::Queue { id } => {
+                    let item = p.queue.iter().find(|q| q.id == *id);
+                    let (tone, kicker, title, meta_text, btn_cls, btn_lbl) = match item {
+                        Some(q) => {
+                            let is_broker = q.source == waybill_core::feeds::FeedKind::Broker;
+                            let tone = if q.urgent { "stop" } else { "accent" };
+                            let kicker = if is_broker {
+                                "◈ SIGNAL BOX · TOUCH NEEDED".to_string()
+                            } else {
+                                format!("◈ 10-MIN QUEUE · ~{}m · {}", q.est_mins, q.source_label)
+                            };
+                            let mut parts = Vec::new();
+                            if !q.detail.is_empty() {
+                                parts.push(q.detail.clone());
+                            }
+                            if q.unblocks > 0 {
+                                parts.push(format!("unblocks {}", q.unblocks));
+                            }
+                            parts.push(format!("~{}m", q.est_mins));
+                            let btn_lbl = if q.action_label.is_empty() {
+                                "Open"
+                            } else {
+                                q.action_label.as_str()
+                            };
+                            (
+                                tone,
+                                kicker,
+                                q.title.clone(),
+                                parts.join(" · "),
+                                if q.urgent { "stop" } else { "choice" },
+                                btn_lbl.to_string(),
+                            )
+                        }
+                        None => (
+                            "accent",
+                            "◈ 10-MIN QUEUE".to_string(),
+                            "External item".to_string(),
+                            String::new(),
+                            "choice",
+                            "Open".to_string(),
+                        ),
+                    };
+                    let box_row = hbox(16);
+                    box_row.add_css_class("hero");
+                    box_row.add_css_class(tone);
+                    let left = vbox(5);
+                    left.set_hexpand(true);
+                    left.append(&label(&kicker, &["hero-kicker", tone]));
+                    left.append(&ui::wrapped(&title, &["hero-title"], 2));
+                    let meta = hbox(8);
+                    if let Some(q) = item {
+                        meta.append(&chip(&q.source_label, tone));
+                        meta.append(&chip(&format!("~{}m", q.est_mins), "dim"));
+                        if let Some(dl) = q.deadline {
+                            let dl_lbl = label(
+                                &format!("expires {}", clock::span((dl - s.now).max(0))),
+                                &["num", "small", tone],
+                            );
+                            self.hero_clocks.watch(&dl_lbl, move |now| {
+                                if dl > now {
+                                    format!("expires {}", clock::span(dl - now))
+                                } else {
+                                    "expired".into()
+                                }
+                            });
+                            meta.append(&dl_lbl);
+                        }
+                    }
+                    if !meta_text.is_empty() {
+                        let mt = label(&meta_text, &["dim", "small"]);
+                        mt.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                        mt.set_tooltip_text(Some(&meta_text));
+                        meta.append(&mt);
+                    }
+                    left.append(&meta);
+                    let actions = hbox(8);
+                    actions.set_valign(gtk::Align::Center);
+                    let primary = gtk::Button::builder()
+                        .child(&keyed_small(&btn_lbl, "↵"))
+                        .build();
+                    primary.add_css_class("act");
+                    primary.add_css_class(btn_cls);
+                    let weak = Rc::downgrade(self);
+                    let h_clone = hero.clone();
+                    primary.connect_clicked(move |_| {
+                        if let Some(v) = weak.upgrade() {
+                            v.execute_hero(&h_clone);
+                        }
+                    });
+                    actions.append(&primary);
+                    if p.hero.len() > 1 {
+                        let next = gtk::Button::with_label("Next →");
+                        next.add_css_class("ghost");
+                        let weak = Rc::downgrade(self);
+                        let len = p.hero.len();
+                        next.connect_clicked(move |_| {
+                            if let Some(v) = weak.upgrade() {
+                                v.skip.set((v.skip.get() + 1) % len);
+                                v.turned.set(Some(Instant::now()));
+                                v.render_hero();
+                            }
+                        });
+                        self.next.set(Some(&next));
+                        actions.append(&next);
+                    }
+                    box_row.append(&left);
+                    box_row.append(&actions);
+                    self.hero_box.append(&box_row);
+                    self.stale_box.set_visible(false);
+                    return;
                 }
                 Hero::Stale { uuid } => {
                     let c = s.card(uuid);
@@ -735,6 +872,93 @@ impl NowView {
         } else {
             self.stale_box.set_visible(false);
         }
+    }
+
+    fn render_queue(&self, p: &NowPlan) {
+        ui::clear(&self.queue_box);
+        if p.queue.is_empty() {
+            self.queue_box.set_visible(false);
+            return;
+        }
+        self.queue_box.set_visible(true);
+        let any_urgent = p.queue.iter().any(|q| q.urgent);
+        let card = vbox(8);
+        card.add_css_class("now-card");
+        card.add_css_class(if any_urgent { "stop" } else { "accent" });
+
+        let head = hbox(8);
+        head.append(&label(
+            "◈ 10-MINUTE QUEUE · EXTERNAL FEEDS",
+            &["now-kicker", if any_urgent { "stop" } else { "accent" }],
+        ));
+        head.append(&ui::spring());
+        head.append(&label("read-only · not in Taskwarrior", &["dim", "small"]));
+        head.append(&chip(
+            &format!("{} waiting", p.queue.len()),
+            if any_urgent { "stop" } else { "accent" },
+        ));
+        card.append(&head);
+
+        let well = vbox(6);
+        well.add_css_class("now-well");
+        for item in p.queue.iter().take(6) {
+            let row = hbox(10);
+            row.add_css_class("queue-row");
+            let badge_tone = if item.urgent {
+                "stop"
+            } else if item.source == waybill_core::feeds::FeedKind::Github {
+                "caution"
+            } else {
+                "accent"
+            };
+            row.append(&chip(&item.source_label, badge_tone));
+
+            let mid = vbox(1);
+            mid.set_hexpand(true);
+            let title = label(&item.title, &["bright", "small", "bold-text"]);
+            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            title.set_xalign(0.0);
+            mid.append(&title);
+            if !item.detail.is_empty() {
+                let det = label(&item.detail, &["dim", "small"]);
+                det.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                det.set_xalign(0.0);
+                det.set_tooltip_text(Some(&item.detail));
+                mid.append(&det);
+            }
+            row.append(&mid);
+
+            row.append(&label(
+                &format!("unblocks {} · ~{}m", item.unblocks, item.est_mins),
+                &["dim", "small", "num"],
+            ));
+            if let Some(action) = item.action.clone() {
+                let lbl = if item.action_label.is_empty() {
+                    "Open"
+                } else {
+                    item.action_label.as_str()
+                };
+                let btn = gtk::Button::with_label(lbl);
+                btn.add_css_class("act");
+                btn.add_css_class(if item.urgent { "stop" } else { "choice" });
+                btn.add_css_class("slim-btn");
+                btn.set_focus_on_click(false);
+                let tx = self.tx.clone();
+                btn.connect_clicked(move |_| {
+                    let _ = tx.send_blocking(Msg::RunFeed(action.clone()));
+                });
+                row.append(&btn);
+            }
+            well.append(&row);
+        }
+        if p.queue.len() > 6 {
+            well.append(&label(
+                &format!("+{} more in `waybill queue`", p.queue.len() - 6),
+                &["dim", "small"],
+            ));
+        }
+        card.append(&well);
+        self.queue_box.append(&card);
     }
 
     fn render_calm(&self, s: &Snapshot, p: &NowPlan) {

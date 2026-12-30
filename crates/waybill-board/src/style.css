@@ -581,10 +581,19 @@ button.ghost.link-btn:hover { color: @ba_bright; background: transparent; }
 .now-card.violet { border-top-color: @ba_violet; }
 .now-card.go { border-top-color: @ba_go; }
 .now-card.caution { border-top-color: @ba_caution; }
+.now-card.accent { border-top-color: @ba_accent; }
+.now-card.stop { border-top-color: @ba_stop; }
 .now-kicker { font-size: 0.85em; font-weight: bold; letter-spacing: 0.9px; }
 .now-kicker.violet { color: @ba_violet; }
 .now-kicker.go { color: @ba_go; }
 .now-kicker.caution { color: @ba_caution; }
+.now-kicker.accent { color: @ba_accent; }
+.now-kicker.stop { color: @ba_stop; }
+.queue-row {
+  padding: 6px 4px;
+  border-top: 1px solid alpha(@ba_border, 0.42);
+}
+.queue-row:first-child { border-top: none; }
 .now-title { font-size: 1.15em; font-weight: bold; color: @ba_bright; }
 .now-well {
   background: @ba_well;

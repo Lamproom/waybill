@@ -59,3 +59,19 @@ key = ""
 # in ~/.config/bar-anchor/style.css (every drawer) or
 # ~/.config/waybill/style.css.
 # font = "JetBrains Mono"
+
+[feeds]
+# Read-only external human-blocking items shown inside Now (tab 0) without
+# touching Taskwarrior.
+broker = true                  # Signal Box pending grant asks
+github = true                  # Switchyard gh-inbox probe when unread > 0
+# broker_asks_dir = ""         # optional override
+# switchyard_state_dir = ""    # optional override
+# [[feeds.custom]]
+# id = "suno"
+# label = "Suno queue"
+# file = "~/Rime/games/suno-queue.md"
+# format = "markdown_checks"   # or "json"
+# est_mins = 5
+# unblocks = 1
+# url = "https://suno.com/"

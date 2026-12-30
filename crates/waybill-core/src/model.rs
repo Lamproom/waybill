@@ -371,6 +371,9 @@ pub struct Snapshot {
     /// nothing written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_due: Option<i64>,
+    /// Ephemeral read-only external items for `Now`'s 10-Minute Queue.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<crate::feeds::QueueItem>,
 }
 
 impl Snapshot {
@@ -457,6 +460,7 @@ impl Snapshot {
             pulse,
             error,
             next_due,
+            queue,
         } = self;
         *offset == other.offset
             && *you == other.you
@@ -465,6 +469,7 @@ impl Snapshot {
             && *pulse == other.pulse
             && *error == other.error
             && *next_due == other.next_due
+            && *queue == other.queue
             && cards.len() == other.cards.len()
             && cards
                 .iter()
@@ -1103,6 +1108,7 @@ fn build_mode(
         cards,
         log,
         error: None,
+        queue: Vec::new(),
         next_due: tasks
             .iter()
             .filter(|t| t.open())

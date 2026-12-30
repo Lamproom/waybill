@@ -645,6 +645,7 @@ pub fn snapshot(cfg: &Config, notes: Option<&Path>, now: i64, zone: Zone) -> Sna
             if let Some(dir) = notes {
                 crate::model::read_choices(&mut snap, |c| crate::act::read_note(dir, &c.uuid));
             }
+            snap.queue = crate::feeds::collect(cfg, now);
             snap
         }
         Err(e) => Snapshot::failed(now, zone, format!("{e:#}")),

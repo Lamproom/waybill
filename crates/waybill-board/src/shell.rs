@@ -38,6 +38,8 @@ pub enum Msg {
     /// The config changed: the font may have.
     Restyle,
     Do(Action),
+    /// Run an external queue card's direct action (URL, path, or command).
+    RunFeed(waybill_core::feeds::FeedAction),
     /// Run an action typed into the pane's form with this number.
     Submit(Action, u64),
     /// What an action came back with, and the form it came from.
@@ -758,6 +760,7 @@ impl Shell {
                 self.refresh();
             }
             Msg::Do(action) => self.act(action, None),
+            Msg::RunFeed(action) => self.run_feed(action),
             Msg::Submit(action, form) => self.act(action, Some(form)),
             Msg::Did(result, form) => {
                 let went = result.is_ok();
@@ -807,6 +810,21 @@ impl Shell {
         std::thread::spawn(move || {
             let result = say::perform(&desk, action, clock::now()).map_err(|e| format!("{e:#}"));
             let _ = tx.send_blocking(Msg::Did(result, form));
+        });
+    }
+
+    fn run_feed(&self, action: waybill_core::feeds::FeedAction) {
+        if self.world.demo {
+            self.say("Demo mode: external action skipped.", false);
+            return;
+        }
+        let tx = self.tx.clone();
+        let wake = self.wake.clone();
+        std::thread::spawn(move || {
+            let result = waybill_core::feeds::run_action(&action).map_err(|e| format!("{e:#}"));
+            let _ = tx.send_blocking(Msg::Did(result, None));
+            std::thread::sleep(Duration::from_millis(1500));
+            let _ = wake.send(());
         });
     }
 

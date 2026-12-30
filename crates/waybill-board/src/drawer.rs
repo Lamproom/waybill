@@ -320,6 +320,23 @@ impl Drawer {
                 self.shelf.close(Close::Asked);
             }
             Msg::Do(action) | Msg::Submit(action, _) => self.act(action),
+            Msg::RunFeed(action) => {
+                if self.world.demo {
+                    self.footer.toast(
+                        "Demo mode: external action skipped.",
+                        Tone::Info,
+                        Tone::Info.lasts(),
+                    );
+                } else {
+                    let tx = self.tx.clone();
+                    std::thread::spawn(move || {
+                        let res =
+                            waybill_core::feeds::run_action(&action).map_err(|e| format!("{e:#}"));
+                        let _ = tx.send_blocking(Msg::Did(res, None));
+                    });
+                    self.shelf.close(Close::Asked);
+                }
+            }
             Msg::Did(result, _) => {
                 match result {
                     Ok(said) => self.footer.toast(&said, Tone::Info, Tone::Info.lasts()),
@@ -414,6 +431,29 @@ impl Drawer {
         // Alarms first: something broke, and it is not on the user's lane.
         for c in &drawer.alarms {
             self.list.append(&self.row(&s, c, &before));
+        }
+        // Ephemeral external blockers (Signal Box touch prompts, GitHub inbox, custom feeds).
+        for q in s.queue.iter().take(2) {
+            let line = hbox(8);
+            let tone = if q.urgent { "stop" } else { "accent" };
+            line.append(&chip(&q.source_label, tone));
+            let title = label(&q.title, &["row-title"]);
+            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            title.set_hexpand(true);
+            line.append(&title);
+            line.append(&label(
+                &format!("~{}m", q.est_mins),
+                &["dim", "small", "num"],
+            ));
+            let b = ui::row_button(&line, &["row"]);
+            if let Some(action) = q.action.clone() {
+                let tx = self.tx.clone();
+                b.set_tooltip_text(Some(&q.action_label));
+                b.connect_clicked(move |_| {
+                    let _ = tx.send_blocking(Msg::RunFeed(action.clone()));
+                });
+            }
+            self.list.append(&b);
         }
         // Then decisions: they are the ones a click here can settle.
         for c in &drawer.decisions {

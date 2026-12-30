@@ -269,7 +269,11 @@ Open a card and the pane shows what you can do, each button with its key:
 
 On **Now** (tab `0`) with no card open, `Enter` runs the spotlighted Hero move,
 `a` approves waiting picks and heads-ups, `g` copies the go line of the top
-idle project, and `s` starts the top unblocked hands task. On the Board with no
+idle project, and `s` starts the top unblocked hands task. External read-only
+feeds (pending Signal Box grant touches, unread GitHub notifications from
+Switchyard's `gh-inbox` probe, and optional `[feeds.custom]` entries) appear
+as ephemeral cards ranked by unblocks per minute without entering Taskwarrior.
+`waybill queue [--demo] [--json]` prints the same ranked queue on the command line. On the Board with no
 card open, `p` swaps between the projects and the lanes, and `g` copies the go
 line of the first project to send. `0` opens Now, `1` to `5` change the other
 views, and `Tab` and `Shift+Tab` step through all six (from a field too, as in

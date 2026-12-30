@@ -211,6 +211,12 @@ pub fn bar_line(s: &Snapshot, cfg: &BarCfg) -> BarLine {
         if let Some(line) = send_line_from(&roster) {
             tooltip.push(line);
         }
+        if !s.queue.is_empty() {
+            tooltip.push(format!(
+                "External queue: {} waiting",
+                plural(s.queue.len() as u32, "item", "items")
+            ));
+        }
     }
     BarLine {
         text,

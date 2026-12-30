@@ -337,6 +337,12 @@ pub struct RoomCounts {
     pub stale: usize,
     pub picks_taken: u32,
     pub picks_passed: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub external: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// One candidate move in Tab 0's ordered Hero queue.
@@ -345,6 +351,9 @@ pub struct RoomCounts {
 pub enum Hero {
     Alarm {
         uuid: String,
+    },
+    Queue {
+        id: String,
     },
     Stale {
         uuid: String,
@@ -425,6 +434,8 @@ pub struct NowPlan {
     pub send: Vec<SendMove>,
     pub hands: Vec<String>,
     pub running: Vec<RunEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<crate::feeds::QueueItem>,
 }
 
 fn quick_to_hero(q: &QuickItem) -> Hero {
@@ -550,6 +561,9 @@ pub fn now_with_roster(s: &Snapshot, roster: &Roster) -> NowPlan {
     let (bottlenecks, standalone): (Vec<&Card>, Vec<&Card>) =
         hands_cards.into_iter().partition(|c| !c.frees.is_empty());
 
+    let mut queue = s.queue.clone();
+    crate::feeds::rank_queue(&mut queue);
+
     let mut hero: Vec<Hero> = Vec::new();
     let mut push = |item: Hero| {
         if !hero.contains(&item) {
@@ -560,35 +574,47 @@ pub fn now_with_roster(s: &Snapshot, roster: &Roster) -> NowPlan {
     for uuid in &alarms {
         push(Hero::Alarm { uuid: uuid.clone() });
     }
-    // 2. Stale sessions
+    // 2. Urgent external blockers (e.g. live Signal Box touch request)
+    for item in queue.iter().filter(|q| q.urgent) {
+        push(Hero::Queue {
+            id: item.id.clone(),
+        });
+    }
+    // 3. Stale sessions
     for uuid in &stale {
         push(Hero::Stale { uuid: uuid.clone() });
     }
-    // 3. Resume your own starts
+    // 4. Resume your own starts
     for uuid in &resumes {
         push(Hero::Resume { uuid: uuid.clone() });
     }
-    // 4. First quick pick or heads-up
+    // 5. First quick pick or heads-up
     if let Some(first) = quick.first() {
         push(quick_to_hero(first));
     }
-    // 5. First idle project to send an agent
+    // 6. Top non-urgent external 10-minute item
+    if let Some(first) = queue.iter().find(|q| !q.urgent) {
+        push(Hero::Queue {
+            id: first.id.clone(),
+        });
+    }
+    // 7. First idle project to send an agent
     if let Some(first) = send.first() {
         push(send_to_hero(first));
     }
-    // 6. First unblocked hands bottleneck
+    // 8. First unblocked hands bottleneck
     if let Some(first) = bottlenecks.first() {
         push(Hero::Hands {
             uuid: first.uuid.clone(),
         });
     }
-    // 7. First open judgment call
+    // 9. First open judgment call
     if let Some(first) = open_calls.first() {
         push(Hero::Call {
             uuid: first.clone(),
         });
     }
-    // 8. Remaining candidates so Next -> cycles cleanly across everything
+    // 10. Remaining candidates so Next -> cycles cleanly across everything
     for c in bottlenecks.iter().skip(1) {
         push(Hero::Hands {
             uuid: c.uuid.clone(),
@@ -596,6 +622,11 @@ pub fn now_with_roster(s: &Snapshot, roster: &Roster) -> NowPlan {
     }
     for q in quick.iter().skip(1) {
         push(quick_to_hero(q));
+    }
+    for item in queue.iter().filter(|q| !q.urgent).skip(1) {
+        push(Hero::Queue {
+            id: item.id.clone(),
+        });
     }
     for m in send.iter().skip(1) {
         push(send_to_hero(m));
@@ -619,6 +650,7 @@ pub fn now_with_roster(s: &Snapshot, roster: &Roster) -> NowPlan {
         stale: stale.len(),
         picks_taken: s.pulse.picks_taken,
         picks_passed: s.pulse.picks_passed,
+        external: queue.len(),
     };
 
     NowPlan {
@@ -631,6 +663,7 @@ pub fn now_with_roster(s: &Snapshot, roster: &Roster) -> NowPlan {
         send,
         hands,
         running,
+        queue,
     }
 }
 
@@ -834,7 +867,12 @@ mod tests {
             .alarm = true;
 
         let n = now(&s);
-        assert_eq!(n.hero[0], Hero::Alarm { uuid: alarm_id });
+        assert_eq!(
+            n.hero[0],
+            Hero::Alarm {
+                uuid: alarm_id.clone()
+            }
+        );
         assert_eq!(n.hero[1], Hero::Stale { uuid: stale_id });
         assert_eq!(n.hero[2], Hero::Resume { uuid: resume_id });
         assert_eq!(n.room.alarms, 1);
@@ -846,5 +884,24 @@ mod tests {
         assert!(c.hero.is_empty());
         assert_eq!(c.room.alarms, 0);
         assert_eq!(c.room.idle, 0);
+        assert_eq!(c.room.external, 0);
+
+        // External queue items suppress calm state and put urgent broker requests ahead of stale tasks.
+        let mut with_ext = s.clone();
+        with_ext.queue = crate::feeds::demo_items(s.now);
+        let e = now(&with_ext);
+        assert_eq!(e.room.external, 3);
+        assert_eq!(e.hero[0], Hero::Alarm { uuid: alarm_id });
+        assert_eq!(
+            e.hero[1],
+            Hero::Queue {
+                id: "broker:4242".into()
+            }
+        );
+        let ext_only = Snapshot {
+            queue: crate::feeds::demo_items(1_000),
+            ..Default::default()
+        };
+        assert!(!now(&ext_only).hero.is_empty());
     }
 }

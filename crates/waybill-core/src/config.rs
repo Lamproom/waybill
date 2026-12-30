@@ -13,6 +13,7 @@ pub struct Config {
     pub bar: BarCfg,
     pub board: BoardCfg,
     pub serve: ServeCfg,
+    pub feeds: FeedsCfg,
     /// Why `config.toml` did not load, when these are the defaults standing
     /// in for it. Nothing is written then: the defaults name another list.
     #[serde(skip)]
@@ -164,6 +165,91 @@ pub struct ThemeCfg {
     /// Ignored, like `from`: the accent is the shared palette's. Redefine
     /// `@ba_accent` in a style.css to change it.
     pub accent: Option<String>,
+}
+
+/// Format of a custom external feed file.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedFormat {
+    #[default]
+    Json,
+    MarkdownChecks,
+}
+
+/// One optional user-configured lightweight feed for the `Now` 10-Minute Queue.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct CustomFeedCfg {
+    pub id: String,
+    pub label: String,
+    pub file: String,
+    pub format: FeedFormat,
+    /// Optional shell-free argv command returning JSON items (cached by `ttl_secs`).
+    pub command: Vec<String>,
+    pub ttl_secs: u64,
+    pub est_mins: u16,
+    pub unblocks: u32,
+    pub urgent: bool,
+    pub url: String,
+    pub action_label: String,
+}
+
+impl Default for CustomFeedCfg {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            label: String::new(),
+            file: String::new(),
+            format: FeedFormat::Json,
+            command: Vec::new(),
+            ttl_secs: 300,
+            est_mins: 5,
+            unblocks: 1,
+            urgent: false,
+            url: String::new(),
+            action_label: String::new(),
+        }
+    }
+}
+
+impl CustomFeedCfg {
+    pub fn label_or_id(&self) -> &str {
+        if !self.label.trim().is_empty() {
+            self.label.trim()
+        } else if !self.id.trim().is_empty() {
+            self.id.trim()
+        } else {
+            "Feed"
+        }
+    }
+}
+
+/// External read-only human-blocking feeds shown inside `Now` (`tab 0`).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct FeedsCfg {
+    /// Read pending Signal Box (`credential-broker`) grant requests.
+    pub broker: bool,
+    /// Read unread GitHub notifications from Switchyard's `gh-inbox` probe.
+    pub github: bool,
+    /// Optional override for broker's `asks/` directory.
+    pub broker_asks_dir: String,
+    /// Optional override for Switchyard's state directory.
+    pub switchyard_state_dir: String,
+    /// Optional user-configured local feeds.
+    pub custom: Vec<CustomFeedCfg>,
+}
+
+impl Default for FeedsCfg {
+    fn default() -> Self {
+        Self {
+            broker: true,
+            github: true,
+            broker_asks_dir: String::new(),
+            switchyard_state_dir: String::new(),
+            custom: Vec::new(),
+        }
+    }
 }
 
 impl Config {

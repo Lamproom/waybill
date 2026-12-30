@@ -193,6 +193,22 @@ data class Pulse(
 )
 
 @Serializable
+data class QueueItem(
+    val id: String,
+    val source: String = "custom",
+    val source_label: String = "",
+    val title: String,
+    val detail: String = "",
+    val unblocks: Int = 1,
+    val est_mins: Int = 5,
+    val urgent: Boolean = false,
+    val since: Long? = null,
+    val deadline: Long? = null,
+    val action_label: String = "",
+    val url: String? = null,
+)
+
+@Serializable
 data class Snapshot(
     val now: Long,
     /** Seconds east of UTC: times are shown in the desk's zone. */
@@ -203,6 +219,7 @@ data class Snapshot(
     val log: List<Event> = emptyList(),
     val pulse: Pulse = Pulse(),
     val error: String? = null,
+    val queue: List<QueueItem> = emptyList(),
 )
 
 @Serializable
@@ -370,11 +387,13 @@ data class RoomCounts(
     val stale: Int = 0,
     val picks_taken: Int = 0,
     val picks_passed: Int = 0,
+    val external: Int = 0,
 )
 
 @Serializable
 data class NowHero(
     val kind: String = "",
+    val id: String? = null,
     val uuid: String? = null,
     val option: String? = null,
     val project: String? = null,
@@ -429,6 +448,7 @@ data class NowPlan(
     val send: List<SendMove> = emptyList(),
     val hands: List<String> = emptyList(),
     val running: List<RunEntry> = emptyList(),
+    val queue: List<QueueItem> = emptyList(),
 )
 
 /** The short version, for the widget, the tile and notifications. */

@@ -62,6 +62,7 @@ Looking:
   waybill go PROJECT                    The line that sets a session to work
                                         through a project's ready lane
   waybill lanes                         Each lane's count and its first cards
+  waybill queue                         Ranked 10-minute human queue (external feeds + picks)
   waybill lint [--strict]               Open tasks that break the house rules,
                                         and recent drops closed as done
   waybill snapshot                      Everything the board draws, as JSON
@@ -103,6 +104,7 @@ const WORDS: &[(&str, usize)] = &[
     ("go", 1),
     ("glance", 0),
     ("lanes", 0),
+    ("queue", 0),
     ("lint", 0),
     ("snapshot", 0),
     ("whoami", 0),
@@ -171,6 +173,7 @@ const COMMANDS: &[(&str, &[&str], &[&str])] = &[
     ("glance", &[], &["--demo", "--json"]),
     ("go", &[], &["--demo", "--json"]),
     ("lanes", &[], &["--demo", "--json"]),
+    ("queue", &[], &["--demo", "--json"]),
     ("lint", &[], &["--strict", "--json"]),
     ("snapshot", &[], &["--demo", "--json"]),
     ("whoami", &[], &["--json"]),
@@ -920,6 +923,63 @@ fn run() -> anyhow::Result<()> {
                 }
             }
             Ok(())
+        }
+        "queue" => {
+            let mut s = snapshot(demo);
+            if demo && s.queue.is_empty() {
+                s.queue = waybill_core::feeds::demo_items(s.now);
+            }
+            if let Some(e) = &s.error {
+                bail!(e.clone());
+            }
+            let plan = waybill_core::plan::now(&s);
+            let out = serde_json::json!({
+                "external": plan.queue,
+                "quick_picks": plan.quick,
+                "open_calls": plan.open_calls,
+                "hero": plan.hero,
+            });
+            print(json, &out, || {
+                if plan.queue.is_empty() && plan.quick.is_empty() && plan.open_calls.is_empty() {
+                    println!("10-minute queue is clear.");
+                    return;
+                }
+                if !plan.queue.is_empty() {
+                    println!("External queue ({}, read-only):", plan.queue.len());
+                    for item in &plan.queue {
+                        let flag = if item.urgent { "!" } else { " " };
+                        println!(
+                            "  {flag} [{:<10}] ~{}m  unblocks {:<2}  {}",
+                            item.source_label, item.est_mins, item.unblocks, item.title
+                        );
+                        if !item.detail.is_empty() {
+                            println!("                 {}", item.detail);
+                        }
+                    }
+                }
+                if !plan.quick.is_empty() {
+                    println!("Taskwarrior quick clicks ({}):", plan.quick.len());
+                    for q in &plan.quick {
+                        match q {
+                            waybill_core::plan::QuickItem::Pick { uuid, option } => {
+                                let title = s.card(uuid).map(|c| c.title.as_str()).unwrap_or(uuid);
+                                println!("    [pick      ] {} -> {option}", title);
+                            }
+                            waybill_core::plan::QuickItem::HeadsUp { uuid } => {
+                                let title = s.card(uuid).map(|c| c.title.as_str()).unwrap_or(uuid);
+                                println!("    [heads-up  ] {title}");
+                            }
+                        }
+                    }
+                }
+                if !plan.open_calls.is_empty() {
+                    println!("Open decisions ({}):", plan.open_calls.len());
+                    for uuid in &plan.open_calls {
+                        let title = s.card(uuid).map(|c| c.title.as_str()).unwrap_or(uuid);
+                        println!("    [decision  ] {title}");
+                    }
+                }
+            })
         }
         "whoami" => {
             let found = waybill_core::claim::holder();

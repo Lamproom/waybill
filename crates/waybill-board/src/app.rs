@@ -53,6 +53,7 @@ thread_local! {
     /// under the same name there can be another folder by then.
     static FOLDERS: RefCell<Vec<gio::FileMonitor>> = const { RefCell::new(Vec::new()) };
     static SETTINGS: RefCell<Vec<gio::FileMonitor>> = const { RefCell::new(Vec::new()) };
+    static FEEDS: RefCell<Vec<gio::FileMonitor>> = const { RefCell::new(Vec::new()) };
     /// Live `@wb_*` CSS provider reloaded when `theme.json` or config changes.
     static PALETTE_CSS: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
 }
@@ -156,6 +157,49 @@ fn watch_settings(taskrc: Option<PathBuf>, on_change: &Rc<dyn Fn()>) {
     SETTINGS.set(boot::watch_files(files, move || on_change()));
 }
 
+/// Watches external feed paths (broker asks directory, Switchyard probes.json, custom files).
+fn watch_feeds(targets: &[PathBuf], on_change: &Rc<dyn Fn()>) {
+    let_go(&FEEDS);
+    let mut mons = Vec::new();
+    for path in targets {
+        if path.is_dir() {
+            if let Some(m) = watch_folder(path, on_change.clone()) {
+                mons.push(m);
+            }
+        } else if let Some(parent) = path.parent().filter(|p| p.is_dir()) {
+            let file_name = path.file_name().map(|n| n.to_owned());
+            if let Ok(m) = gio::File::for_path(parent)
+                .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+            {
+                let cb = on_change.clone();
+                m.connect_changed(move |_, file, other, ev| {
+                    let hit = match &file_name {
+                        Some(name) => [Some(file), other]
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|f| f.basename())
+                            .any(|b| b == *name),
+                        None => true,
+                    };
+                    if hit
+                        && matches!(
+                            ev,
+                            gio::FileMonitorEvent::Created
+                                | gio::FileMonitorEvent::Deleted
+                                | gio::FileMonitorEvent::MovedIn
+                                | gio::FileMonitorEvent::ChangesDoneHint
+                        )
+                    {
+                        cb();
+                    }
+                });
+                mons.push(m);
+            }
+        }
+    }
+    FEEDS.set(mons);
+}
+
 /// Watches `claim::dir()`, or its parent until the claims folder is created.
 fn watch_claims(path: PathBuf, on_change: Rc<dyn Fn()>) {
     let keep = |m: Option<gio::FileMonitor>| WATCHES.with(|w| w.borrow_mut().extend(m));
@@ -209,7 +253,7 @@ enum Face {
 /// Where the board's tasks come from.
 enum Source {
     Live,
-    Demo,
+    Demo { with_queue: bool },
     File(PathBuf),
 }
 
@@ -293,7 +337,13 @@ fn loader(
                 place = Some(found);
                 snap
             }
-            Source::Demo => waybill_core::demo::snapshot(now, Zone::Local),
+            Source::Demo { with_queue } => {
+                let mut snap = waybill_core::demo::snapshot(now, Zone::Local);
+                if *with_queue {
+                    snap.queue = waybill_core::feeds::demo_items(now);
+                }
+                snap
+            }
             Source::File(path) => saved(path, notes.as_deref(), now),
         };
         if std::env::var_os("WAYBILL_TRACE").is_some() {
@@ -477,7 +527,12 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
         eprintln!("waybill-board: config ignored: {p}");
     }
     let (source, notes) = if args.iter().any(|a| a == "--demo") {
-        (Source::Demo, None)
+        (
+            Source::Demo {
+                with_queue: args.iter().any(|a| a == "--demo-queue"),
+            },
+            None,
+        )
     } else if let Some(file) = arg(args, "--snapshot") {
         (
             Source::File(PathBuf::from(file)),
@@ -499,7 +554,7 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
         live: matches!(source, Source::Live),
         // The loader finds it and says so (`Msg::Place`) before it reads.
         desk: RefCell::new(None),
-        demo: matches!(source, Source::Demo),
+        demo: matches!(source, Source::Demo { .. }),
     };
     let drawer = args.iter().any(|a| a == "--drawer");
     let dirty = Arc::new(AtomicBool::new(false));
@@ -611,6 +666,9 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
                 if watching {
                     watch_list(&folders, &on_change);
                     watch_settings(Some(taskrc), &restyle);
+                    let cfg = Config::load().0;
+                    let targets = waybill_core::feeds::watch_targets(&cfg);
+                    watch_feeds(&targets, &on_change);
                 }
                 match &face {
                     Face::Board(shell) => shell.set_desk(desk),

@@ -12,6 +12,7 @@ pub mod clock;
 pub mod config;
 pub mod demo;
 pub mod doctor;
+pub mod feeds;
 pub mod find;
 pub mod lamp;
 pub mod lines;
