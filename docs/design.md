@@ -841,7 +841,9 @@ added. It moves the keyboard only when that rests on the pane, to a line that
 did not go through. When the open card changes under the user, a key that did
 something else until then (`s` was Start and is Stop, `a` is another option or answers
 another question) does nothing for half a second and says so. The drawer's digits wait the same
-way. A note saved over one that changed
+way. A ruling from a pane held back by what is typed in it, while the agent
+asked something else, is not sent: the pane says so and shows the new
+question, with the typing still in it. A note saved over one that changed
 meanwhile keeps what was added to its end and refuses anything else. The
 demo list and a saved snapshot are read-only.
 

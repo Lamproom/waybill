@@ -47,6 +47,11 @@ pub struct Detail {
     aside: RefCell<Vec<Begun>>,
     /// Drop's reasons are open, and their keys mean something else.
     choosing: Cell<bool>,
+    /// What the card asked when it was drawn, the groups of offers that
+    /// would answer something else by now, and when one was last refused.
+    asked: RefCell<String>,
+    stale: Cell<&'static [&'static str]>,
+    refused: Cell<Option<Instant>>,
     /// What the pane was drawn from; `None` when it has to be drawn again.
     shown: RefCell<Option<Shown>>,
     /// The new-task form's title.
@@ -142,6 +147,11 @@ struct Shown {
     you: String,
 }
 
+/// Whether the offer answers what the card asks.
+fn rules(offer: &Offer) -> bool {
+    matches!(offer.group, "decide" | "headsup")
+}
+
 impl Shown {
     fn of(s: &Snapshot, c: &Card, note: Option<String>) -> Shown {
         let mut card = c.clone();
@@ -188,6 +198,9 @@ impl Detail {
             begun: RefCell::default(),
             aside: RefCell::default(),
             choosing: Cell::new(false),
+            asked: RefCell::default(),
+            stale: Cell::new(&[]),
+            refused: Cell::new(None),
             shown: RefCell::new(None),
             title: glib::WeakRef::new(),
             clocks: ui::Clocks::default(),
@@ -216,6 +229,41 @@ impl Detail {
         let shown = self.shown.borrow();
         shown.as_ref().is_some_and(|old| old.card.uuid == c.uuid)
             && *shown == Some(Shown::of(s, c, self.world.note(c)))
+    }
+
+    /// The pane holds still while its card moves on: notes what it asks the
+    /// user by now. A question that was settled meanwhile is not another one:
+    /// what is typed for it stays, and sending it says why it cannot go.
+    pub fn behind(&self, now: Option<&Card>) {
+        let asks = now.filter(|c| c.ended.is_none() && ui::asked(c) != *self.asked.borrow());
+        self.stale.set(match asks {
+            Some(c) if c.decision && !c.heads_ups.is_empty() => &["decide", "headsup"],
+            Some(c) if c.decision => &["decide"],
+            Some(c) if !c.heads_ups.is_empty() => &["headsup"],
+            _ => &[],
+        });
+    }
+
+    /// Whether the offer would answer a question the pane does not show. It
+    /// then says so and shows the new one, with what was being typed. A
+    /// second press right after it is the same press.
+    fn overtaken(&self, offer: &Offer) -> bool {
+        if !rules(offer) {
+            return false;
+        }
+        let stale = self.stale.get().contains(&offer.group);
+        if stale {
+            self.refused.set(Some(Instant::now()));
+            self.send(Msg::Reopen);
+        }
+        let held = self
+            .refused
+            .get()
+            .is_some_and(|at| at.elapsed() < PICK_REST);
+        if held {
+            self.send(Msg::Said(CHANGED.into()));
+        }
+        held
     }
 
     /// Puts away whatever was being typed or chosen. What was typed is kept
@@ -432,16 +480,24 @@ impl Detail {
     /// opens a prompt in `slot` first.
     fn offer(self: &Rc<Self>, offer: &Offer, card: &Card, slot: &gtk::Box) -> gtk::Button {
         let uuid = card.uuid.as_str();
-        let does = match offer.group {
-            "decide" | "headsup" => format!("{}:{}", offer.words, ui::asked(card)),
-            _ => offer.words.clone(),
+        let does = if rules(offer) {
+            format!("{}:{}", offer.words, ui::asked(card))
+        } else {
+            offer.words.clone()
         };
         if let (None, Some(key)) = (&offer.ask, offer.key) {
             self.does.borrow_mut().1.push((key, does.clone()));
         }
         let run: Run = match &offer.ask {
             None => match offer.action(uuid, "") {
-                Some(action) => self.doing(action),
+                Some(action) => {
+                    let (me, o, run) = (Rc::downgrade(self), offer.clone(), self.doing(action));
+                    Rc::new(move || {
+                        if me.upgrade().is_some_and(|d| !d.overtaken(&o)) {
+                            run();
+                        }
+                    })
+                }
                 None => Rc::new(|| {}),
             },
             Some(_) => {
@@ -645,6 +701,9 @@ impl Detail {
         entry.connect_activate(move |e| {
             let Some(d) = me.upgrade() else { return };
             if let Some(action) = o.action(&u, &e.text()) {
+                if d.overtaken(&o) {
+                    return;
+                }
                 d.keep(draft(e, true));
                 d.root.grab_focus();
                 e.set_sensitive(false);
@@ -675,7 +734,12 @@ impl Detail {
         self.clocks.clear();
         self.keys.borrow_mut().clear();
         self.leave();
+        self.asked.replace(ui::asked(c));
+        self.stale.set(&[]);
         let before = self.does.replace((c.uuid.clone(), vec![]));
+        if before.0 != c.uuid {
+            self.refused.set(None);
+        }
         let note_text = self.world.note(c);
         *self.shown.borrow_mut() = Some(Shown::of(s, c, note_text.clone()));
 

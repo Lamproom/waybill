@@ -60,8 +60,8 @@ impl Face {
 }
 
 /// What the overview draws: the roster, and the title and pick of each card
-/// it names.
-type Overview = (Roster, Vec<(String, Option<String>)>);
+/// it names and what that card asks.
+type Overview = (Roster, Vec<(String, Option<String>, String)>);
 
 /// Where each card stands and whether it is the user's, for a drop to read.
 type Standing = Rc<RefCell<HashMap<String, (Lane, bool)>>>;
@@ -350,7 +350,7 @@ impl BoardView {
             .chain(&r.waiting)
             .flat_map(|g| g.lead.iter().chain(g.picks.iter().map(|p| &p.uuid)))
             .filter_map(|u| s.card(u))
-            .map(|c| (c.title.clone(), c.pick.clone()))
+            .map(|c| (c.title.clone(), c.pick.clone(), ui::asked(c)))
             .collect();
         let next = Some((r, named));
         if *self.overview.borrow() == next {
@@ -674,7 +674,9 @@ fn row(
                 })
                 .collect();
             act.set_tooltip_text(Some(&tip.join("\n")));
-            ui::does(&act, &format!("take:{}", tip.join("/")));
+            let cards = g.picks.iter().filter_map(|p| s.card(&p.uuid));
+            let asked: Vec<String> = cards.map(ui::asked).collect();
+            ui::does(&act, &format!("take:{}:{}", tip.join("/"), asked.join("/")));
             let (tx, picks) = (tx.clone(), g.picks.clone());
             act.connect_clicked(move |_| {
                 for p in &picks {

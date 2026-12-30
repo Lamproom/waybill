@@ -832,12 +832,13 @@ impl Shell {
     /// Left alone, it keeps the text the user has selected in it.
     fn refresh_card(self: &Rc<Self>) {
         let opened = self.opened.borrow().clone();
-        // Not while the user is typing in the pane.
-        let Some(uuid) = opened.filter(|u| !u.is_empty() && !self.detail.busy()) else {
+        let Some(uuid) = opened.filter(|u| !u.is_empty()) else {
             return;
         };
         let s = self.snap.borrow().clone();
         match s.card(&uuid) {
+            // Not while the user is typing in the pane.
+            c if self.detail.busy() => self.detail.behind(c),
             Some(c) if self.detail.current(&s, c) => self.detail.update_time(s.now),
             _ => self.open(&uuid),
         }
