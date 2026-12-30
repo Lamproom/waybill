@@ -131,8 +131,10 @@ fn let_go(set: &'static std::thread::LocalKey<RefCell<Vec<gio::FileMonitor>>>) {
     }
 }
 
-/// Watches exactly these folders for changes to the list.
+/// Watches exactly these folders for changes to the list. The settings are
+/// let go too, since the taskrc can be in one of them: watch them after.
 fn watch_list(folders: &[PathBuf], on_change: &Rc<dyn Fn()>) {
+    let_go(&SETTINGS);
     let_go(&FOLDERS);
     FOLDERS.set(
         folders
