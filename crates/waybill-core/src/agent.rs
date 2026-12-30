@@ -235,6 +235,9 @@ pub fn open_card<'a>(snap: &'a Snapshot, id: &str) -> anyhow::Result<&'a Card> {
     }
 }
 
+/// How the line begins that a drop leaves on each task it frees.
+pub const CAME_FREE: &str = "What this waited on was dropped as";
+
 impl Desk {
     /// Takes the list's write lock, for a change that reads and then writes.
     pub fn lock(&self) -> anyhow::Result<act::Guard> {
@@ -846,7 +849,7 @@ pub fn drop(
     };
     for f in &freed {
         let line = format!(
-            "What this waited on was dropped as {}: {} {}",
+            "{CAME_FREE} {}: {} {}",
             outcome.name().to_lowercase(),
             &t.uuid[..8.min(t.uuid.len())],
             t.description

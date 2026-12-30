@@ -163,7 +163,10 @@ pub fn closes(tasks: &[Task], now: i64) -> Vec<Finding> {
         .filter(|t| t.status == crate::task::Status::Completed)
         .filter(|t| t.end.is_some_and(|e| e >= now - DROP_LOOKBACK))
         .filter_map(|t| {
-            let line = t.annotations.last()?.description.to_lowercase().replace('\u{2019}', "'");
+            // What a drop says on the tasks it frees is about the other one.
+            let mut said = t.annotations.iter().rev();
+            let line = said.find(|a| !a.description.starts_with(crate::agent::CAME_FREE))?;
+            let line = line.description.to_lowercase().replace('\u{2019}', "'");
             let word = DROP_WORDS.iter().find(|w| says(&line, w))?;
             Some(Finding {
                 uuid: t.uuid.clone(),
@@ -285,6 +288,10 @@ mod tests {
         ];
         let uuids: Vec<String> = closes(&tasks, NOW).into_iter().map(|f| f.uuid).collect();
         assert_eq!(uuids, ["drop", "smart"]);
+        // Freed by a drop, then done with no closing line of its own.
+        let freed = "What this waited on was dropped as won't do: 1a2b3c4d Pick the parts";
+        assert!(freed.starts_with(crate::agent::CAME_FREE));
+        assert!(closes(&[closed("freed", freed, day)], NOW).is_empty());
     }
 
     #[test]
