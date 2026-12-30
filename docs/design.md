@@ -765,7 +765,9 @@ allowed). It flags `ask-no-pick` on an open decision whose note
 neither marks a pick nor says `Open:` why. It also reads the closing line of every task closed as done in
 the last 14 days and flags `done-as-drop` when it reads like a drop
 ("superseded", "won't do", "already fixed", "duplicate of" and the like, as
-whole words), naming the `waybill drop` that fixes it. `waybill add` and `waybill ask` hold a new task to the same
+whole words), naming the `waybill drop` that fixes it. A line written more
+than a minute after the close, like a heads-up settled days later, is not the
+closing line. `waybill add` and `waybill ask` hold a new task to the same
 rules (`lint::new_task`) and refuse it unless `--force` is given. The board's
 own add form does not: the person typing there decides.
 

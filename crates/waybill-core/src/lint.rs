@@ -155,6 +155,11 @@ fn says(line: &str, words: &str) -> bool {
 /// enough that the backfill's leftovers stay quiet.
 pub const DROP_LOOKBACK: i64 = 14 * crate::clock::DAY;
 
+/// How long after a task's end a line still counts as the one it closed
+/// with. Taskwarrior moves a line on by a second when that one is taken, and
+/// somebody may close first and say why next.
+const AFTERWORD: i64 = 60;
+
 /// Tasks closed as done in the last two weeks whose closing line reads like
 /// a drop. Fix one with `waybill drop`.
 pub fn closes(tasks: &[Task], now: i64) -> Vec<Finding> {
@@ -163,9 +168,13 @@ pub fn closes(tasks: &[Task], now: i64) -> Vec<Finding> {
         .filter(|t| t.status == crate::task::Status::Completed)
         .filter(|t| t.end.is_some_and(|e| e >= now - DROP_LOOKBACK))
         .filter_map(|t| {
-            // What a drop says on the tasks it frees is about the other one.
+            // What a drop says on the tasks it frees is about the other one,
+            // and a pick settled days after the close about that pick.
+            let end = t.end? + AFTERWORD;
             let mut said = t.annotations.iter().rev();
-            let line = said.find(|a| !a.description.starts_with(crate::agent::CAME_FREE))?;
+            let line = said.find(|a| {
+                a.entry <= end && !a.description.starts_with(crate::agent::CAME_FREE)
+            })?;
             let line = line.description.to_lowercase().replace('\u{2019}', "'");
             let word = DROP_WORDS.iter().find(|w| says(&line, w))?;
             Some(Finding {
@@ -292,6 +301,17 @@ mod tests {
         let freed = "What this waited on was dropped as won't do: 1a2b3c4d Pick the parts";
         assert!(freed.starts_with(crate::agent::CAME_FREE));
         assert!(closes(&[closed("freed", freed, day)], NOW).is_empty());
+        // Its heads-up is settled days later, in a line of its own.
+        let later = |line: &str, settled: &str| {
+            let mut t = closed("later", line, 5 * day);
+            t.annotations.push(Annotation {
+                entry: NOW - day,
+                description: settled.into(),
+            });
+            closes(&[t], NOW).len()
+        };
+        assert_eq!(later("Shipped", "settled: nobody overturned obsolete"), 0);
+        assert_eq!(later("superseded by the exporter", "Nate: kept Red"), 1);
     }
 
     #[test]
