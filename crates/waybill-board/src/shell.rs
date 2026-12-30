@@ -32,6 +32,8 @@ pub enum Msg {
     Open(String),
     /// Show the open card again, dropping whatever was being typed.
     Reopen,
+    /// Draw the open card again if it has changed since.
+    Refresh,
     Close,
     /// The config changed: the font may have.
     Restyle,
@@ -90,7 +92,8 @@ type Run = Rc<dyn Fn()>;
 /// How many days the header's sparkline shows.
 const SPARK_DAYS: usize = 14;
 
-/// How long after a card opens before Enter takes its pick.
+/// How long what Enter would do has to stand before Enter does it, so that
+/// a second press lands on nothing the user has not seen.
 const PICK_REST: Duration = Duration::from_millis(500);
 
 pub struct Shell {
@@ -99,7 +102,7 @@ pub struct Shell {
     stack: gtk::Stack,
     tabs: Vec<gtk::Button>,
     now: Rc<NowView>,
-    board: BoardView,
+    board: Rc<BoardView>,
     desk: DeskView,
     lines: LinesView,
     log: LogView,
@@ -123,8 +126,9 @@ pub struct Shell {
     tab: Cell<Tab>,
     stale: RefCell<[bool; Tab::ALL.len()]>,
     opened: RefCell<Option<String>>,
-    /// When the card showing was opened.
-    opened_at: Cell<Instant>,
+    /// When what Enter would do last changed: a card opened or was drawn
+    /// again, something was sent or came back, or Now has another move.
+    since: Cell<Instant>,
     world: Rc<World>,
     tx: Tx,
     /// Asks the loader to reread the list now.
@@ -325,7 +329,7 @@ impl Shell {
             tab: Cell::new(Tab::Now),
             stale: RefCell::new([true; Tab::ALL.len()]),
             opened: RefCell::new(None),
-            opened_at: Cell::new(Instant::now()),
+            since: Cell::new(Instant::now()),
             world,
             tx,
             wake,
@@ -364,11 +368,22 @@ impl Shell {
     /// Takes the keyboard off whatever had it: to the pane while one is
     /// open, else to the page.
     fn rest(&self) {
-        if self.opened.borrow().is_some() {
-            self.detail.root.grab_focus();
-        } else {
-            self.page.grab_focus();
+        let opened = self.opened.borrow().clone();
+        match opened.as_deref() {
+            // The new-task form has its own field for the keyboard.
+            Some("") => self.detail.focus_title(),
+            Some(_) => {
+                self.detail.root.grab_focus();
+            }
+            None => {
+                self.page.grab_focus();
+            }
         }
+    }
+
+    /// Whether what Enter would do is still too new for it.
+    fn unsettled(&self) -> bool {
+        self.since.get().elapsed() < PICK_REST
     }
 
     /// The drawers' shared keys (bar-anchor's `keys`): Esc steps back out
@@ -441,8 +456,9 @@ impl Shell {
         let ch = if matches!(press.key, gdk::Key::Return | gdk::Key::KP_Enter) {
             // Enter presses the button the keyboard is on. It rules only
             // from the pane itself, once per press, and not with the same
-            // press (or a second one) that opened the card.
-            if !press.fresh || self.on_a_button() || self.opened_at.get().elapsed() < PICK_REST {
+            // press (or a second one) that opened the card, sent a line or
+            // took the pick before this one.
+            if !press.fresh || self.on_a_button() || self.unsettled() {
                 return glib::Propagation::Proceed;
             }
             Some(say::PICK_KEY)
@@ -465,6 +481,7 @@ impl Shell {
         if self.tab.get() == Tab::Now && self.opened.borrow().is_none() {
             match ch {
                 say::PICK_KEY if self.now.run_hero() => return stop,
+                'a' | 's' if self.unsettled() => return stop,
                 'a' if self.now.approve_all() => return stop,
                 'g' if self.now.send_first() => return stop,
                 's' if self.now.start_first_hands() => return stop,
@@ -498,10 +515,12 @@ impl Shell {
         self.line.connect_activate(move |_| {
             let Some(s) = weak.upgrade() else { return };
             let first = s.found_runs.borrow().first().cloned();
-            if let Some(run) = first {
-                run();
+            match first {
+                Some(run) => run(),
+                None if s.typed().is_empty() => s.leave_line(),
+                // The words stay, to be put right.
+                None => s.say(s.not_understood(), true),
             }
-            s.leave_line();
         });
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(self);
@@ -520,15 +539,35 @@ impl Shell {
     fn leave_line(&self) {
         self.line.set_text("");
         self.found.popdown();
-        // The new-task form has its own field for the keyboard.
-        if self.opened.borrow().as_deref() != Some("") {
-            self.rest();
+        self.rest();
+    }
+
+    /// What is on the line, without the `/` somebody may have typed first.
+    fn typed(&self) -> String {
+        let text = self.line.text();
+        text.trim().trim_start_matches('/').trim().to_string()
+    }
+
+    /// Why Enter did nothing with what is on the line.
+    fn not_understood(&self) -> &'static str {
+        let no_card = self.opened.borrow().as_deref().is_none_or(str::is_empty);
+        if no_card && say::parse(&self.typed(), Some("")).is_some() {
+            "That is something to do to a card, and none is open."
+        } else {
+            "No open card matches that, and it is not something to do."
+        }
+    }
+
+    /// Another card is open, or none: what is on the line means it now.
+    fn find_again(self: &Rc<Self>) {
+        if !self.typed().is_empty() {
+            self.find();
         }
     }
 
     fn find(self: &Rc<Self>) {
-        let text = self.line.text().to_string();
-        let text = text.trim().trim_start_matches('/').trim();
+        let text = self.typed();
+        let text = text.as_str();
         ui::clear(&self.found_list);
         let mut runs: Vec<Run> = Vec::new();
         let mut add = |shown: gtk::Box, run: Run| {
@@ -543,26 +582,38 @@ impl Shell {
             runs.push(run);
         };
         if !text.is_empty() {
-            let opened = self.opened.borrow().clone();
+            let snap = self.snap.borrow().clone();
+            let opened = self.opened.borrow().clone().filter(|u| !u.is_empty());
             if let Some((command, say)) = say::parse(text, opened.as_deref()) {
                 let row = hbox(8);
                 row.append(&label("→", &["accent"]));
                 row.append(&label(&say, &["bright"]));
+                // Which card it would be done to.
+                if let (Command::Do(_), Some(c)) =
+                    (&command, opened.as_deref().and_then(|u| snap.card(u)))
+                {
+                    const WIDTH: usize = 40;
+                    let t = label(&c.title, &["dim"]);
+                    t.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    t.set_width_chars(c.title.chars().count().min(WIDTH) as i32);
+                    t.set_max_width_chars(WIDTH as i32);
+                    row.append(&t);
+                }
                 let weak = Rc::downgrade(self);
                 add(
                     row,
                     Rc::new(move || {
                         let Some(s) = weak.upgrade() else { return };
-                        match command.clone() {
+                        let command = command.clone();
+                        s.leave_line();
+                        match command {
                             Command::Do(a) => s.act(a, None),
                             Command::View(t) => s.set_tab(t),
                             Command::New(title) => s.new_task(&title),
                         }
-                        s.leave_line();
                     }),
                 );
             }
-            let snap = self.snap.borrow().clone();
             let mut hits: Vec<(usize, &Card)> = snap
                 .cards
                 .iter()
@@ -584,8 +635,9 @@ impl Shell {
                     row,
                     Rc::new(move || {
                         if let Some(s) = weak.upgrade() {
-                            s.open(&uuid);
+                            let uuid = uuid.clone();
                             s.leave_line();
+                            s.open(&uuid);
                         }
                     }),
                 );
@@ -610,11 +662,16 @@ impl Shell {
                 *self.snap.borrow_mut() = Rc::new(s);
                 if !unchanged {
                     self.refresh();
-                } else if self.world.desk().is_some() {
-                    self.update_time(now);
+                } else {
+                    if self.world.desk().is_some() {
+                        self.update_time(now);
+                    }
+                    // Its note is no part of the list.
+                    self.refresh_card();
                 }
             }
             Msg::Open(uuid) => self.open(&uuid),
+            Msg::Refresh => self.refresh_card(),
             Msg::Reopen => {
                 let opened = self.opened.borrow().clone();
                 match opened {
@@ -640,6 +697,7 @@ impl Shell {
             Msg::Submit(action, form) => self.act(action, Some(form)),
             Msg::Did(result, form) => {
                 let went = result.is_ok();
+                self.since.set(Instant::now());
                 match result {
                     Ok(said) => self.say(&said, false),
                     Err(e) => self.say(&e, true),
@@ -673,6 +731,7 @@ impl Shell {
 
     /// Runs an action on a worker thread; the answer comes back as `Did`.
     pub fn act(&self, action: Action, form: Option<u64>) {
+        self.since.set(Instant::now());
         let Some(desk) = self.world.desk() else {
             let why = "This list is read-only here; nothing was written.";
             let _ = self.tx.send_blocking(Msg::Did(Err(why.into()), form));
@@ -695,11 +754,26 @@ impl Shell {
     fn refresh(self: &Rc<Self>) {
         *self.stale.borrow_mut() = [true; Tab::ALL.len()];
         self.render_header();
+        let asks = self.now.asks();
         self.render(self.tab.get());
+        if self.now.asks() != asks {
+            self.since.set(Instant::now());
+        }
+        self.refresh_card();
+    }
+
+    /// Draws the open card again if anything the pane shows has changed.
+    /// Left alone, it keeps the text the user has selected in it.
+    fn refresh_card(self: &Rc<Self>) {
         let opened = self.opened.borrow().clone();
         // Not while the user is typing in the pane.
-        if let Some(uuid) = opened.filter(|u| !u.is_empty() && !self.detail.busy()) {
-            self.open(&uuid);
+        let Some(uuid) = opened.filter(|u| !u.is_empty() && !self.detail.busy()) else {
+            return;
+        };
+        let s = self.snap.borrow().clone();
+        match s.card(&uuid) {
+            Some(c) if self.detail.current(&s, c) => self.detail.update_time(s.now),
+            _ => self.open(&uuid),
         }
     }
 
@@ -784,7 +858,7 @@ impl Shell {
         let Some(root) = self.stack.child_by_name(tab.id()) else {
             return;
         };
-        let place = ui::Place::of(&root, &self.page);
+        let place = ui::Place::of(&root, Some(self.page.upcast_ref()));
         match tab {
             Tab::Now => self.now.set(&s),
             Tab::Board => self.board.set(&s),
@@ -817,6 +891,7 @@ impl Shell {
         self.render(tab);
         self.stack.set_visible_child_name(tab.id());
         if changed {
+            self.since.set(Instant::now());
             match tab {
                 Tab::Now => self.now.play(),
                 Tab::Board => self.board.play(),
@@ -836,28 +911,37 @@ impl Shell {
             return;
         };
         let again = self.opened.borrow().as_deref() == Some(uuid);
+        self.since.set(Instant::now());
         if again {
-            let place = ui::Place::of(&self.detail.root, &self.detail.root);
+            let rest = self.detail.root.upcast_ref();
+            let place = ui::Place::of(&self.detail.root, Some(rest));
             self.detail.show(&s, card);
             place.restore();
         } else {
             self.detail.show(&s, card);
             *self.opened.borrow_mut() = Some(uuid.to_string());
-            self.opened_at.set(Instant::now());
             // The card's keys, Enter among them, are the pane's: the card
             // that was clicked keeps no hold on the keyboard.
             self.detail.root.grab_focus();
+            self.find_again();
         }
         ui::mark_selected(&self.stack, Some(uuid));
         self.reveal.set_reveal_child(true);
     }
 
     fn new_task(self: &Rc<Self>, title: &str) {
+        // Asked for again, the form keeps what is in it.
+        if title.is_empty() && self.opened.borrow().as_deref() == Some("") {
+            self.detail.focus_title();
+            return;
+        }
         let s = self.snap.borrow().clone();
         self.detail.show_new(&s, title, self.world.title_limit());
         // An empty uuid: the pane is open, on no card.
         *self.opened.borrow_mut() = Some(String::new());
+        ui::mark_selected(&self.stack, None);
         self.reveal.set_reveal_child(true);
+        self.find_again();
     }
 
     /// Opens the first open card whose title contains `text`, else the
@@ -903,12 +987,13 @@ impl Shell {
         }
     }
 
-    fn close(&self) {
+    fn close(self: &Rc<Self>) {
         self.opened.borrow_mut().take();
         self.detail.leave();
         self.reveal.set_reveal_child(false);
         ui::mark_selected(&self.stack, None);
         self.page.grab_focus();
+        self.find_again();
     }
 
     /// Draws the window into a PNG at `size`, then quits. The size is forced

@@ -329,7 +329,12 @@ impl Drawer {
             Msg::OtherDrawerOpened => {
                 self.shelf.close(Close::OtherDrawer);
             }
-            Msg::Reopen | Msg::Place(..) | Msg::New(_) | Msg::Present(_) | Msg::Said(_) => {}
+            Msg::Reopen
+            | Msg::Refresh
+            | Msg::Place(..)
+            | Msg::New(_)
+            | Msg::Present(_)
+            | Msg::Said(_) => {}
         }
     }
 

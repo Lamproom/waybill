@@ -150,9 +150,13 @@ minute only while it is open (bar-anchor's `Drawer::every`); closed, it notes
 that the list changed and reads when it next opens.
 
 Views that are not on screen are marked stale and redrawn when they are
-next shown. A reread that found nothing new redraws nothing until the minute
-turns, and a redraw keeps each list's scroll and the row the keyboard is on
-(`ui::Place`). What pulses does so only while it is on screen, on one timer
+next shown, the Board's hidden face included. A reread that found nothing new
+redraws nothing until the minute turns, a card in a lane keeps its widget
+while it says the same, and the open card is drawn again only when it, its
+note or a card it names has changed, so text selected in it stays selected.
+A redraw keeps each list's scroll and the row or button the keyboard is on
+(`ui::Place`). When that one is gone the keyboard is on nothing: the key meant
+for it must not reach the next one. What pulses does so only while it is on screen, on one timer
 about eight times a second (`ui::pulse`), so a started task does not hold the
 window at the display's frame rate.
 
@@ -767,7 +771,7 @@ it; the keys work while the pane is open and nothing is being typed.
 | `t` | Add the hands tag, or drop it. Handing over an open decision hands over the choice: the decision tag goes too, with a visit that says so |
 | `e` | Edit the note in place |
 | `y` | Copy the short uuid |
-| Enter | On a decision with a pick: take the pick. On a button: press it |
+| Enter | On a decision with a pick: take the pick. On a button: press it. It waits half a second after the card opens, changes or sends something, so a second press never rules |
 | `k` | On a card with heads-ups: keep its agent's picks |
 | `a` `b` `c`, `o` | On a decision: rule with that option, or in your own words |
 
@@ -793,7 +797,9 @@ reads a few plain words as actions: `start`, `stop`, `done [line]`,
 `hand to agent`, `park`, `unpark`, `wait until <date>`, and the drops:
 `won't do [line]`, `invalid [line]`, `duplicate of <id> [line]` (each may
 start with `drop`). A view's name goes
-to it and `new <title>` opens the form.
+to it and `new <title>` opens the form. An action names the card it would be
+done to, always the one showing. Words that find nothing and mean nothing stay
+on the line, and the footer says why nothing happened.
 
 The buttons, the words and the drops all live in `say.rs` in the core:
 `offers` lists the buttons a card shows (label, key, the words they send),
@@ -804,7 +810,10 @@ Actions run on a worker thread and come back as one line in the footer; the
 list is reread at once. While the user is typing in the pane, or Drop's
 reasons are open, a reread does not rebuild it. What was typed (a prompt, the
 note, a new task) stays until the action it was sent with has gone through,
-and any other action leaves it alone. A note saved over one that changed
+and any other action leaves it alone. A note's draft is kept with its card
+until it is saved or cancelled: open another card, log a visit, and the editor
+is there again when the card is. An answer that comes back takes the keyboard
+only if the user has not taken it out of the pane. A note saved over one that changed
 meanwhile keeps what was added to its end and refuses anything else. The
 demo list and a saved snapshot are read-only.
 

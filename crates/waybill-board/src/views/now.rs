@@ -152,6 +152,16 @@ impl NowView {
         }
     }
 
+    /// What `Enter`, `a` and `s` would act on now.
+    pub fn asks(&self) -> (Option<String>, Vec<QuickItem>, Option<String>) {
+        let p = self.plan.borrow();
+        (
+            self.current_hero(&p).map(hero_key),
+            p.quick.clone(),
+            p.hands.first().cloned(),
+        )
+    }
+
     /// Runs the currently spotlighted Hero move (`Enter`).
     pub fn run_hero(&self) -> bool {
         let p = self.plan.borrow();

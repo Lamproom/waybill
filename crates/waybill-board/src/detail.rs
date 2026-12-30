@@ -5,11 +5,14 @@
 use crate::shell::{Msg, World};
 use crate::ui::{self, chip, esc, hbox, label, vbox};
 use crate::views::Tx;
+use gtk::glib;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use waybill_core::act::NewTask;
 use waybill_core::claim::HoldState;
+use waybill_core::clock;
 use waybill_core::model::{Card, Lane, Snapshot, is_ruling};
 use waybill_core::note::{self, Block};
 use waybill_core::say::{self, Action, Offer};
@@ -24,21 +27,85 @@ pub struct Detail {
     /// The keys that work on the card being shown.
     keys: RefCell<Vec<(char, Run)>>,
     /// What the user is typing in, so a refresh of the list does not
-    /// rebuild it under their hands.
-    form: RefCell<Option<Form>>,
+    /// rebuild it under their hands. One of each kind at most.
+    forms: RefCell<Vec<Form>>,
     /// Numbers the forms, so an answer reaches the one that asked.
-    forms: Cell<u64>,
+    numbered: Cell<u64>,
+    /// Notes being written and not saved yet, by card. The pane is rebuilt
+    /// around them and shows other cards meanwhile.
+    drafts: RefCell<HashMap<String, Draft>>,
     /// Drop's reasons are open, and their keys mean something else.
     choosing: Cell<bool>,
+    /// What the pane was drawn from; `None` when it has to be drawn again.
+    shown: RefCell<Option<Shown>>,
+    /// The new-task form's title.
+    title: glib::WeakRef<gtk::Entry>,
     clocks: ui::Clocks,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// A line under the buttons.
+    Line,
+    Note,
+    NewTask,
 }
 
 /// Something being typed in the pane: a prompt, the note or a new task.
 struct Form {
+    kind: Kind,
     id: u64,
     /// Runs once what was sent came back: gone through, or not and the
     /// words are still there to send again.
     answered: Rc<dyn Fn(bool)>,
+}
+
+/// A note as the user left it in the editor.
+#[derive(Clone)]
+struct Draft {
+    text: String,
+    /// What the note said when they began, so that saving can tell whether
+    /// it changed meanwhile.
+    base: String,
+    cursor: i32,
+    /// The form that sent it to be saved.
+    sent: Option<u64>,
+}
+
+/// Everything the pane shows of a card, to tell whether it has to be drawn
+/// again.
+#[derive(PartialEq)]
+struct Shown {
+    card: Card,
+    /// The cards it names: uuid, title and whether each is the user's.
+    others: Vec<(String, String, bool)>,
+    note: Option<String>,
+    day: i64,
+    offset: i64,
+    you: String,
+}
+
+impl Shown {
+    fn of(s: &Snapshot, c: &Card, note: Option<String>) -> Shown {
+        let mut card = c.clone();
+        // It grows by itself, and the pane does not show it.
+        card.urgency = 0.0;
+        Shown {
+            others: c
+                .frees
+                .iter()
+                .chain(&c.waits_on)
+                .chain(&c.dup_of)
+                .filter_map(|u| s.card(u))
+                .map(|o| (o.uuid.clone(), o.title.clone(), o.yours))
+                .collect(),
+            card,
+            note,
+            day: (s.now + s.offset).div_euclid(clock::DAY),
+            offset: s.offset,
+            you: s.you.clone(),
+        }
+    }
 }
 
 impl Detail {
@@ -54,9 +121,12 @@ impl Detail {
             tx,
             world,
             keys: RefCell::new(vec![]),
-            form: RefCell::new(None),
-            forms: Cell::new(0),
+            forms: RefCell::new(vec![]),
+            numbered: Cell::new(0),
+            drafts: RefCell::default(),
             choosing: Cell::new(false),
+            shown: RefCell::new(None),
+            title: glib::WeakRef::new(),
             clocks: ui::Clocks::default(),
         });
         d.apply_scale();
@@ -70,24 +140,41 @@ impl Detail {
     pub fn apply_scale(&self) {
         self.root
             .set_size_request(ui::scaled(480.0).clamp(480, 620), -1);
+        // The colors and the font may have changed with it.
+        self.shown.take();
     }
 
     pub fn busy(&self) -> bool {
-        self.form.borrow().is_some() || self.choosing.get()
+        !self.forms.borrow().is_empty() || self.choosing.get()
     }
 
-    /// Puts away whatever was being typed or chosen.
+    /// Whether the pane already shows this card as it stands now.
+    pub fn current(&self, s: &Snapshot, c: &Card) -> bool {
+        let shown = self.shown.borrow();
+        shown.as_ref().is_some_and(|old| old.card.uuid == c.uuid)
+            && *shown == Some(Shown::of(s, c, self.world.note(c)))
+    }
+
+    /// Puts away whatever was being typed or chosen. A note's draft is kept
+    /// for when its card is shown again.
     pub fn leave(&self) {
-        self.form.take();
+        self.forms.borrow_mut().clear();
         self.choosing.set(false);
+    }
+
+    fn end(&self, id: u64) {
+        self.forms.borrow_mut().retain(|f| f.id != id);
     }
 
     /// Opens a form: from here a refresh leaves the pane alone until it is
     /// answered or left.
-    fn begin(&self, answered: impl Fn(bool) + 'static) -> u64 {
-        let id = self.forms.get() + 1;
-        self.forms.set(id);
-        *self.form.borrow_mut() = Some(Form {
+    fn begin(&self, kind: Kind, answered: impl Fn(bool) + 'static) -> u64 {
+        let id = self.numbered.get() + 1;
+        self.numbered.set(id);
+        let mut forms = self.forms.borrow_mut();
+        forms.retain(|f| f.kind != kind);
+        forms.push(Form {
+            kind,
             id,
             answered: Rc::new(answered),
         });
@@ -96,19 +183,62 @@ impl Detail {
 
     /// What form `id` sent came back.
     pub fn answered(&self, id: u64, went: bool) {
-        let Some(run) = self
-            .form
+        let saved = self
+            .drafts
             .borrow()
-            .as_ref()
-            .filter(|f| f.id == id)
-            .map(|f| f.answered.clone())
-        else {
-            return;
-        };
-        if went {
-            self.leave();
+            .iter()
+            .find(|(_, d)| d.sent == Some(id))
+            .map(|(uuid, _)| uuid.clone());
+        if let Some(uuid) = &saved {
+            if went {
+                self.drafts.borrow_mut().remove(uuid);
+            } else if let Some(d) = self.drafts.borrow_mut().get_mut(uuid) {
+                d.sent = None;
+            }
         }
-        run(went);
+        let run = self
+            .forms
+            .borrow()
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| f.answered.clone());
+        match run {
+            Some(run) => {
+                if went {
+                    self.end(id);
+                }
+                run(went);
+            }
+            // The card was left and opened again before its note was saved:
+            // the editor there still holds what is in the note by now.
+            None if went && saved.is_some() && saved == self.showing() => {
+                self.leave();
+                self.send(Msg::Reopen);
+            }
+            None => {}
+        }
+    }
+
+    /// The card the pane was last drawn for.
+    fn showing(&self) -> Option<String> {
+        let shown = self.shown.borrow();
+        shown.as_ref().map(|s| s.card.uuid.clone())
+    }
+
+    /// Puts the keyboard on `w`, unless the user has taken it out of the
+    /// pane meanwhile, to the `/` line for one.
+    fn focus(&self, w: &impl IsA<gtk::Widget>) {
+        let on = ui::focus_of(&self.root);
+        if on.is_none_or(|f| f == self.root || f.is_ancestor(&self.root)) {
+            w.as_ref().grab_focus();
+        }
+    }
+
+    /// Puts the keyboard back in the new-task form's title.
+    pub fn focus_title(&self) {
+        if let Some(e) = self.title.upgrade() {
+            e.grab_focus_without_selecting();
+        }
     }
 
     /// Runs the action bound to `key`, if the card has one.
@@ -213,7 +343,7 @@ impl Detail {
         }
         let bound: Vec<(char, Run)> = self.keys.borrow_mut().drain(before..).collect();
         // Weak: the button owns the closure that looks it up here.
-        let shown: Rc<RefCell<gtk::glib::WeakRef<gtk::Button>>> = Rc::default();
+        let shown: Rc<RefCell<glib::WeakRef<gtk::Button>>> = Rc::default();
         let (me, r, sh) = (Rc::downgrade(self), row.downgrade(), shown.clone());
         let run: Run = Rc::new(move || {
             let (Some(d), Some(r)) = (me.upgrade(), r.upgrade()) else {
@@ -222,6 +352,10 @@ impl Detail {
             let open = !r.is_visible();
             r.set_visible(open);
             d.choosing.set(open);
+            // The list may have changed while they were open.
+            if !open && !d.busy() {
+                d.send(Msg::Refresh);
+            }
             if let Some(b) = sh.borrow().upgrade() {
                 if open {
                     b.add_css_class("active");
@@ -291,18 +425,17 @@ impl Detail {
         line.append(&label("Enter", &["key"]));
         slot.append(&line);
         let (me, sl, e) = (Rc::downgrade(self), slot.downgrade(), entry.downgrade());
-        let id = self.begin(move |went| {
+        let id = self.begin(Kind::Line, move |went| {
+            let Some(d) = me.upgrade() else { return };
             if went {
+                d.focus(&d.root);
                 if let Some(s) = sl.upgrade() {
                     ui::clear(&s);
                 }
-                if let Some(d) = me.upgrade() {
-                    d.root.grab_focus();
-                    d.send(Msg::Reopen);
-                }
+                d.send(Msg::Reopen);
             } else if let Some(e) = e.upgrade() {
                 e.set_sensitive(true);
-                e.grab_focus();
+                d.focus(&e);
             }
         });
         let me = Rc::downgrade(self);
@@ -310,6 +443,7 @@ impl Detail {
             let Some(d) = me.upgrade() else { return };
             if let Some(action) = submit(e.text().to_string()) {
                 // Kept, and kept from being sent twice, until it is answered.
+                d.root.grab_focus();
                 e.set_sensitive(false);
                 d.send(Msg::Submit(action, id));
             } else {
@@ -318,14 +452,14 @@ impl Detail {
         });
         let (me, sl) = (Rc::downgrade(self), slot.downgrade());
         on_escape(&entry, move || {
+            let Some(d) = me.upgrade() else { return };
+            d.end(id);
+            d.choosing.set(false);
+            d.root.grab_focus();
             if let Some(s) = sl.upgrade() {
                 ui::clear(&s);
             }
-            if let Some(d) = me.upgrade() {
-                d.leave();
-                d.root.grab_focus();
-                d.send(Msg::Reopen);
-            }
+            d.send(Msg::Reopen);
         });
         entry.grab_focus();
     }
@@ -336,6 +470,7 @@ impl Detail {
         self.keys.borrow_mut().clear();
         self.leave();
         let note_text = self.world.note(c);
+        *self.shown.borrow_mut() = Some(Shown::of(s, c, note_text.clone()));
 
         let mut chips = vec![ui::project(&c.project)];
         chips.extend(ui::priority(c.priority));
@@ -575,7 +710,7 @@ impl Detail {
                 Rc::new(move || {
                     if let (Some(d), Some(nb)) = (me.upgrade(), nb.upgrade()) {
                         let start = text.clone().unwrap_or_else(|| format!("# {title}\n\n"));
-                        d.edit_note(&nb, &u, &start, text.as_deref().unwrap_or(""));
+                        d.edit_note(&nb, &u, &start, text.as_deref().unwrap_or(""), true);
                     }
                 }),
             ));
@@ -590,6 +725,10 @@ impl Detail {
             )),
         }
         self.body.append(&note_box);
+        // A draft left here is still being written.
+        if open && self.drafts.borrow().contains_key(&uuid) {
+            self.edit_note(&note_box, &uuid, "", "", false);
+        }
 
         self.body.append(&label(
             &match c.visits.len() {
@@ -629,62 +768,127 @@ impl Detail {
         self.body.append(&rail);
     }
 
-    /// Swaps the note for an editor. `base` is what the note says now, so
-    /// that saving can tell whether it changed meanwhile.
-    fn edit_note(self: &Rc<Self>, slot: &gtk::Box, uuid: &str, text: &str, base: &str) {
+    /// Swaps the note for an editor holding `text`, or the draft the user
+    /// left. `base` is what the note says now, so that saving can tell
+    /// whether it changed meanwhile.
+    fn edit_note(
+        self: &Rc<Self>,
+        slot: &gtk::Box,
+        uuid: &str,
+        text: &str,
+        base: &str,
+        take_keyboard: bool,
+    ) {
         ui::clear(slot);
+        let left = self.drafts.borrow().get(uuid).cloned();
+        let draft = left.clone().unwrap_or_else(|| Draft {
+            text: text.to_string(),
+            base: base.to_string(),
+            cursor: 0,
+            sent: None,
+        });
         let view = gtk::TextView::new();
+        ui::named(&view, "note", uuid);
         view.set_wrap_mode(gtk::WrapMode::WordChar);
         view.set_monospace(true);
         view.add_css_class("editor");
-        view.buffer().set_text(text);
+        let buffer = view.buffer();
+        buffer.set_text(&draft.text);
+        if left.is_some() {
+            buffer.place_cursor(&buffer.iter_at_offset(draft.cursor));
+        }
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .min_content_height(260)
             .child(&view)
             .build();
         slot.append(&scroll);
+        let keep = {
+            let (me, u, first, base) = (
+                Rc::downgrade(self),
+                uuid.to_string(),
+                left.is_none().then(|| draft.text.clone()),
+                draft.base.clone(),
+            );
+            move |b: &gtk::TextBuffer| {
+                let Some(d) = me.upgrade() else { return };
+                let text = b.text(&b.start_iter(), &b.end_iter(), false).to_string();
+                let mut drafts = d.drafts.borrow_mut();
+                if first.as_ref() == Some(&text) {
+                    drafts.remove(&u);
+                    return;
+                }
+                let sent = drafts.get(&u).and_then(|d| d.sent);
+                drafts.insert(
+                    u.clone(),
+                    Draft {
+                        text,
+                        base: base.clone(),
+                        cursor: b.cursor_position(),
+                        sent,
+                    },
+                );
+            }
+        };
+        buffer.connect_changed(keep.clone());
+        buffer.connect_cursor_position_notify(keep);
         let row = hbox(6);
         row.set_margin_top(8);
         let save = gtk::Button::with_label("Save");
         save.add_css_class("act");
         save.add_css_class("go");
         let (me, sv, vw) = (Rc::downgrade(self), save.downgrade(), view.downgrade());
-        let id = self.begin(move |went| {
+        let id = self.begin(Kind::Note, move |went| {
             let Some(d) = me.upgrade() else { return };
             if went {
                 d.send(Msg::Reopen);
             } else if let (Some(b), Some(v)) = (sv.upgrade(), vw.upgrade()) {
                 b.set_sensitive(true);
-                v.grab_focus();
+                v.set_editable(true);
+                d.focus(&v);
             }
         });
         let (me, u, base, v) = (
             Rc::downgrade(self),
             uuid.to_string(),
-            base.to_string(),
+            draft.base,
             view.downgrade(),
         );
         save.connect_clicked(move |save| {
             if let (Some(d), Some(v)) = (me.upgrade(), v.upgrade()) {
                 let b = v.buffer();
+                let text = b.text(&b.start_iter(), &b.end_iter(), false).to_string();
+                // Kept as it was sent until the answer is back, wherever the
+                // user is by then.
+                d.drafts.borrow_mut().insert(
+                    u.clone(),
+                    Draft {
+                        text: text.clone(),
+                        base: base.clone(),
+                        cursor: b.cursor_position(),
+                        sent: Some(id),
+                    },
+                );
+                d.root.grab_focus();
                 save.set_sensitive(false);
+                v.set_editable(false);
                 d.send(Msg::Submit(
                     Action::SaveNote {
                         uuid: u.clone(),
-                        text: b.text(&b.start_iter(), &b.end_iter(), false).to_string(),
+                        text,
                         base: base.clone(),
                     },
                     id,
                 ));
             }
         });
-        let me = Rc::downgrade(self);
+        let (me, u) = (Rc::downgrade(self), uuid.to_string());
         let cancel = gtk::Button::with_label("Cancel");
         cancel.add_css_class("act");
         cancel.connect_clicked(move |_| {
             if let Some(d) = me.upgrade() {
-                d.leave();
+                d.drafts.borrow_mut().remove(&u);
+                d.end(id);
                 d.root.grab_focus();
                 d.send(Msg::Reopen);
             }
@@ -695,7 +899,9 @@ impl Detail {
         // Esc leaves the editor the way Cancel does, without saving.
         let c = cancel.clone();
         on_escape(&view, move || c.emit_clicked());
-        view.grab_focus();
+        if take_keyboard {
+            view.grab_focus();
+        }
     }
 
     /// The pane as a form for a new task.
@@ -704,6 +910,7 @@ impl Detail {
         self.clocks.clear();
         self.keys.borrow_mut().clear();
         self.leave();
+        self.shown.take();
         self.top(&[label("New task", &["section"])]);
 
         let entry = gtk::Entry::new();
@@ -725,6 +932,7 @@ impl Detail {
         };
         update(&entry);
         entry.connect_changed(update);
+        self.title.set(Some(&entry));
         self.body.append(&label("Title", &["dim"]));
         self.body.append(&entry);
         self.body.append(&count);
@@ -801,7 +1009,7 @@ impl Detail {
         add.add_css_class("go");
         add.set_halign(gtk::Align::Start);
         let (me, button) = (Rc::downgrade(self), add.downgrade());
-        let id = self.begin(move |went| {
+        let id = self.begin(Kind::NewTask, move |went| {
             if went {
                 if let Some(d) = me.upgrade() {
                     d.send(Msg::Close);
@@ -960,9 +1168,9 @@ fn on_escape(w: &impl IsA<gtk::Widget>, f: impl Fn() + 'static) {
     keys.connect_key_pressed(move |_, key, _, _| {
         if key == gtk::gdk::Key::Escape {
             f();
-            return gtk::glib::Propagation::Stop;
+            return glib::Propagation::Stop;
         }
-        gtk::glib::Propagation::Proceed
+        glib::Propagation::Proceed
     });
     w.add_controller(keys);
 }

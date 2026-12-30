@@ -8,7 +8,7 @@ use crate::theme::{self, Rgba};
 use crate::ui::{self, chip, hbox, label, vbox};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use waybill_core::agent::go_line;
@@ -26,7 +26,42 @@ struct Column {
     count: gtk::Label,
     mix: Split,
     list: gtk::Box,
+    /// The cards in the list, by uuid.
+    cards: RefCell<HashMap<String, gtk::Button>>,
+    /// What else is in it: a heading, or that there is nothing.
+    extra: RefCell<Vec<gtk::Widget>>,
 }
+
+impl Column {
+    /// Puts something other than a card after `last` in the list.
+    fn add(&self, w: &gtk::Widget, last: &mut Option<gtk::Widget>) {
+        self.list.insert_child_after(w, last.as_ref());
+        self.extra.borrow_mut().push(w.clone());
+        *last = Some(w.clone());
+    }
+}
+
+/// The Board's two faces, one shown at a time.
+#[derive(Clone, Copy, PartialEq)]
+enum Face {
+    Projects,
+    Lanes,
+}
+
+impl Face {
+    const ALL: [Face; 2] = [Face::Projects, Face::Lanes];
+
+    fn id(self) -> &'static str {
+        match self {
+            Face::Projects => "projects",
+            Face::Lanes => "lanes",
+        }
+    }
+}
+
+/// What the overview draws: the roster, and the title and pick of each card
+/// it names.
+type Overview = (Roster, Vec<(String, Option<String>)>);
 
 /// Where each card stands and whether it is the user's, for a drop to read.
 type Standing = Rc<RefCell<HashMap<String, (Lane, bool)>>>;
@@ -47,6 +82,14 @@ pub struct BoardView {
     /// The project the first Send tile is for, for `g`.
     first_send: RefCell<Option<(String, bool)>>,
     clocks: ui::Clocks,
+    snap: RefCell<Rc<Snapshot>>,
+    /// Whether each face has yet to be drawn from `snap`. Only the one
+    /// showing is.
+    stale: Cell<[bool; 2]>,
+    /// What the overview was drawn from.
+    overview: RefCell<Option<Overview>>,
+    /// What the lanes were drawn from.
+    laned: RefCell<Option<Rc<Snapshot>>>,
 }
 
 const COLUMNS: [(Lane, &str, &str, &str); 5] = [
@@ -78,7 +121,7 @@ const COLUMNS: [(Lane, &str, &str, &str); 5] = [
 ];
 
 impl BoardView {
-    pub fn new(tx: Tx) -> BoardView {
+    pub fn new(tx: Tx) -> Rc<BoardView> {
         let outer = vbox(12);
         let root = hbox(12);
         root.add_css_class("board");
@@ -135,6 +178,8 @@ impl BoardView {
                     count,
                     mix,
                     list,
+                    cards: RefCell::default(),
+                    extra: RefCell::default(),
                 }
             })
             .collect();
@@ -152,13 +197,13 @@ impl BoardView {
         stack.set_transition_type(gtk::StackTransitionType::Crossfade);
         // Neither face makes the other wider than it needs to be.
         stack.set_hhomogeneous(false);
-        stack.add_named(&scroll, Some("projects"));
+        stack.add_named(&scroll, Some(Face::Projects.id()));
         let lanes = gtk::ScrolledWindow::builder()
             .vscrollbar_policy(gtk::PolicyType::Never)
             .child(&root)
             .build();
-        stack.add_named(&lanes, Some("lanes"));
-        stack.set_visible_child_name("projects");
+        stack.add_named(&lanes, Some(Face::Lanes.id()));
+        stack.set_visible_child_name(Face::Projects.id());
 
         let legend = hbox(12);
         legend.add_css_class("bar-legend");
@@ -177,24 +222,18 @@ impl BoardView {
 
         let modes = hbox(0);
         modes.add_css_class("modes");
-        let mode_buttons: Vec<gtk::Button> = [("Projects", "projects"), ("Lanes", "lanes")]
-            .iter()
-            .map(|(text, name)| {
-                let b = gtk::Button::with_label(text);
-                let (stack, name) = (stack.clone(), *name);
-                b.connect_clicked(move |_| stack.set_visible_child_name(name));
-                modes.append(&b);
-                b
-            })
-            .collect();
+        let mode_buttons = ["Projects", "Lanes"].map(gtk::Button::with_label);
+        for b in &mode_buttons {
+            modes.append(b);
+        }
         {
             let buttons = mode_buttons.clone();
             let leg = legend.clone();
             stack.connect_visible_child_name_notify(move |st| {
                 let on = st.visible_child_name().map(|n| n.to_string());
-                leg.set_visible(on.as_deref() == Some("projects"));
-                for (b, name) in buttons.iter().zip(["projects", "lanes"]) {
-                    if on.as_deref() == Some(name) {
+                leg.set_visible(on.as_deref() == Some(Face::Projects.id()));
+                for (b, face) in buttons.iter().zip(Face::ALL) {
+                    if on.as_deref() == Some(face.id()) {
                         b.add_css_class("active");
                     } else {
                         b.remove_css_class("active");
@@ -211,7 +250,7 @@ impl BoardView {
         bar.append(&label("p", &["key"]));
         outer.append(&bar);
         outer.append(&stack);
-        let view = BoardView {
+        let view = Rc::new(BoardView {
             root: outer,
             columns,
             standing,
@@ -221,7 +260,19 @@ impl BoardView {
             bars: RefCell::new(Vec::new()),
             first_send: RefCell::new(None),
             clocks: ui::Clocks::default(),
-        };
+            snap: RefCell::default(),
+            stale: Cell::new([true; 2]),
+            overview: RefCell::new(None),
+            laned: RefCell::new(None),
+        });
+        for (b, face) in mode_buttons.iter().zip(Face::ALL) {
+            let weak = Rc::downgrade(&view);
+            b.connect_clicked(move |_| {
+                if let Some(v) = weak.upgrade() {
+                    v.turn(face);
+                }
+            });
+        }
         view.apply_scale();
         view
     }
@@ -233,17 +284,47 @@ impl BoardView {
     pub fn apply_scale(&self) {
         self.projects
             .set_size_request(ui::scaled(OVERVIEW_WIDTH as f64).min(1260), -1);
+        // Every size and color in both faces is drawn anew.
+        self.overview.take();
+        self.laned.take();
+        self.stale.set([true; 2]);
+    }
+
+    fn face(&self) -> Face {
+        let on = self.stack.visible_child_name();
+        match on.as_deref() == Some(Face::Lanes.id()) {
+            true => Face::Lanes,
+            false => Face::Projects,
+        }
+    }
+
+    /// Shows a face, drawn from the list as it is now.
+    fn turn(&self, face: Face) {
+        self.draw(face);
+        self.stack.set_visible_child_name(face.id());
+    }
+
+    fn draw(&self, face: Face) {
+        let mut stale = self.stale.get();
+        if !std::mem::replace(&mut stale[face as usize], false) {
+            return;
+        }
+        self.stale.set(stale);
+        let s = self.snap.borrow().clone();
+        match face {
+            Face::Projects => self.set_projects(&s),
+            Face::Lanes => self.set_lanes(&s),
+        }
+        self.clocks.update(s.now);
     }
 
     /// Swaps between the projects and the lanes (`p`).
     pub fn swap(&self) {
-        let lanes = self.stack.visible_child_name().as_deref() == Some("lanes");
-        self.show_lanes(!lanes);
+        self.show_lanes(self.face() != Face::Lanes);
     }
 
     pub fn show_lanes(&self, lanes: bool) {
-        self.stack
-            .set_visible_child_name(if lanes { "lanes" } else { "projects" });
+        self.turn(if lanes { Face::Lanes } else { Face::Projects });
     }
 
     /// Copies the go line for the first project there is to send (`g`).
@@ -257,6 +338,21 @@ impl BoardView {
 
     fn set_projects(&self, s: &Snapshot) {
         let r = plan::roster(s);
+        let named = r
+            .rows
+            .iter()
+            .chain(&r.waiting)
+            .flat_map(|g| g.lead.iter().chain(g.picks.iter().map(|p| &p.uuid)))
+            .filter_map(|u| s.card(u))
+            .map(|c| (c.title.clone(), c.pick.clone()))
+            .collect();
+        let next = Some((r, named));
+        if *self.overview.borrow() == next {
+            return;
+        }
+        *self.overview.borrow_mut() = next;
+        let drawn = self.overview.borrow();
+        let Some((r, _)) = drawn.as_ref() else { return };
         ui::clear(&self.projects);
         let (lead, rest) = r.headline();
         self.projects.append(&label(&lead, &["headline"]));
@@ -286,7 +382,7 @@ impl BoardView {
             head.append(&label(&rows.len().to_string(), &["section", "dim"]));
             self.projects.append(&head);
             for (i, g) in rows {
-                let (row, bar) = row(s, &r, g, first == Some(i), &self.root, &self.tx, &mid_group);
+                let (row, bar) = row(s, r, g, first == Some(i), &self.root, &self.tx, &mid_group);
                 self.projects.append(&row);
                 bars.push(bar);
             }
@@ -298,7 +394,7 @@ impl BoardView {
             head.append(&label(&r.waiting.len().to_string(), &["section", "dim"]));
             self.projects.append(&head);
             for g in &r.waiting {
-                let (row, bar) = row(s, &r, g, false, &self.root, &self.tx, &mid_group);
+                let (row, bar) = row(s, r, g, false, &self.root, &self.tx, &mid_group);
                 row.add_css_class("quiet");
                 self.projects.append(&row);
                 bars.push(bar);
@@ -316,15 +412,29 @@ impl BoardView {
             .map(|g| (g.project.clone(), g.trusted));
     }
 
-    pub fn set(&self, s: &Snapshot) {
-        self.clocks.clear();
-        self.set_projects(s);
-        let pal = theme::current();
+    pub fn set(&self, s: &Rc<Snapshot>) {
+        *self.snap.borrow_mut() = s.clone();
+        self.stale.set([true; 2]);
+        // Read by a drop, which can be on its way while the list changes.
         *self.standing.borrow_mut() = s
             .cards
             .iter()
             .filter(|c| c.ended.is_none())
             .map(|c| (c.uuid.clone(), (c.lane, c.yours)))
+            .collect();
+        self.draw(self.face());
+    }
+
+    fn set_lanes(&self, s: &Rc<Snapshot>) {
+        let pal = theme::current();
+        let old = self.laned.borrow_mut().replace(s.clone());
+        // Closing times are written by the day it is now.
+        let day = |s: &Snapshot| (s.offset, (s.now + s.offset).div_euclid(clock::DAY));
+        let old = old.filter(|o| day(o) == day(s));
+        let old: HashMap<&str, &Card> = old
+            .iter()
+            .flat_map(|o| &o.cards)
+            .map(|c| (c.uuid.as_str(), c))
             .collect();
         for (col, (_, _, _, empty)) in self.columns.iter().zip(COLUMNS) {
             let cards = s.lane(col.lane);
@@ -349,12 +459,17 @@ impl BoardView {
                     (of('L') + rest, pal.dim.with_alpha(0.45)),
                 ]);
             }
-            ui::clear(&col.list);
+            for w in col.extra.take() {
+                col.list.remove(&w);
+            }
+            let mut had = col.cards.take();
+            let mut last: Option<gtk::Widget> = None;
             if cards.is_empty() {
-                col.list.append(&ui::wrapped(empty, &["empty"], 3));
+                let note = ui::wrapped(empty, &["empty"], 3);
+                col.add(note.upcast_ref(), &mut last);
             }
             for c in cards {
-                col.list.append(&card(s, c, &self.tx, &self.clocks));
+                self.place(col, s, c, &old, &mut had, &mut last);
             }
             if col.lane == Lane::Held {
                 let parked = s.lane(Lane::Parked);
@@ -364,15 +479,51 @@ impl BoardView {
                     head.append(&label("Parked until later", &["dim"]));
                     head.append(&ui::spring());
                     head.append(&label(&parked.len().to_string(), &["dim", "num"]));
-                    col.list.append(&head);
+                    col.add(head.upcast_ref(), &mut last);
                     for c in parked {
-                        let b = card(s, c, &self.tx, &self.clocks);
-                        b.add_css_class("parked");
-                        col.list.append(&b);
+                        self.place(col, s, c, &old, &mut had, &mut last)
+                            .add_css_class("parked");
                     }
                 }
             }
+            for b in had.values() {
+                col.list.remove(b);
+            }
         }
+    }
+
+    /// Puts a card after `last` in its column. One that says what it said
+    /// keeps its widget: drawing a long list anew for one visit can be felt.
+    fn place(
+        &self,
+        col: &Column,
+        s: &Snapshot,
+        c: &Card,
+        old: &HashMap<&str, &Card>,
+        had: &mut HashMap<String, gtk::Button>,
+        last: &mut Option<gtk::Widget>,
+    ) -> gtk::Button {
+        let same = old
+            .get(c.uuid.as_str())
+            .is_some_and(|was| was.same_content(c));
+        let b = match had.remove(&c.uuid) {
+            Some(b) if same => {
+                col.list.reorder_child_after(&b, last.as_ref());
+                *last = Some(b.clone().upcast());
+                b
+            }
+            gone => {
+                if let Some(b) = gone {
+                    col.list.remove(&b);
+                }
+                let b = card(s, c, &self.tx, &self.clocks);
+                col.list.insert_child_after(&b, last.as_ref());
+                *last = Some(b.clone().upcast());
+                b
+            }
+        };
+        col.cards.borrow_mut().insert(c.uuid.clone(), b.clone());
+        b
     }
 
     pub fn play(&self) {
