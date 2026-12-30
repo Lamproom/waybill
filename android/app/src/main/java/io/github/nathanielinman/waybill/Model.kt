@@ -224,7 +224,7 @@ class Model(app: Application) : AndroidViewModel(app) {
         did(said)
         // A finished card leaves the sheet; anything else stays open.
         val closes = said.result?.let { it.startsWith("Finished") || it.startsWith("Ruled") } == true
-        if (closes && _state.value.openCard == card) open(null)
+        if (closes) _state.update { if (it.openCard == card) it.copy(openCard = null, page = null) else it }
     }
 
     /** Why something else was refused stays: this is not its answer. */

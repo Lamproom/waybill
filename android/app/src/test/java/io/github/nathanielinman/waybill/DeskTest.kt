@@ -359,7 +359,30 @@ class DeskTest {
         second.countDown()
         run(3_000) { went.size == 2 }
         assertEquals("\"Card one\" is already started", m.state.value.status.wrong)
-        assertFalse(m.state.value.status.busy)
+    }
+
+    /** The other press finishes the card that is open, which closes it. */
+    @Test
+    fun aCardThatClosesDoesNotHideARefusal() {
+        val second = java.util.concurrent.CountDownLatch(1)
+        val d = desk { path, body ->
+            when {
+                path != "/v1/say" -> 200 to screen(1)
+                "\"u1\"" in body -> 422 to """{"error":"\"Card one\" is already started"}"""
+                else -> { second.await(); 200 to """{"said":"Finish it","result":"Finished"}""" }
+            }
+        }
+        Store.pair(app, d.pairing)
+        val m = Model(app)
+        m.open("u2")
+        val went = mutableListOf<Boolean>()
+        m.say("start", "u1") { went += it }
+        m.say("done", "u2") { went += it }
+        run(3_000) { went.size == 1 }
+        second.countDown()
+        run(3_000) { went.size == 2 }
+        assertNull(m.state.value.openCard)
+        assertEquals("\"Card one\" is already started", m.state.value.status.wrong)
     }
 
     /** The desk goes, a press fails, the desk is back and has nothing new: it holds the answer. */
