@@ -16,14 +16,23 @@ struct Stat {
     spark: charts::Spark,
 }
 
+/// The quiet words at the far end of a tile's title. They end in an ellipsis
+/// before they make the page wider than its window.
+fn aside(text: &str, classes: &[&str]) -> gtk::Label {
+    let l = label(text, classes);
+    l.set_hexpand(true);
+    l.set_xalign(1.0);
+    l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    l
+}
+
 fn stat(title: &str) -> Stat {
     let root = vbox(2);
     root.add_css_class("tile");
     root.set_hexpand(true);
     let top = hbox(6);
     top.append(&label(title, &["tile-title"]));
-    top.append(&ui::spring());
-    let aside = label("", &["dim", "small", "num"]);
+    let aside = aside("", &["dim", "small", "num"]);
     top.append(&aside);
     let value = label("0", &["stat", "num"]);
     let spark = Canvas::new(
@@ -49,8 +58,7 @@ fn tile(title: &str, note: &str, chart: &impl IsA<gtk::Widget>) -> gtk::Box {
     t.set_hexpand(true);
     let head = hbox(8);
     head.append(&label(title, &["tile-title"]));
-    head.append(&ui::spring());
-    head.append(&label(note, &["dim", "small"]));
+    head.append(&aside(note, &["dim", "small"]));
     t.append(&head);
     t.append(chart);
     t
