@@ -303,7 +303,9 @@ impl DirWatch {
             if left.is_zero() {
                 return (Wake::Timeout, resync);
             }
-            let ms = left.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
+            // Rounded up: a wait that ends a moment early is not the whole
+            // one to whoever asked for it.
+            let ms = left.as_micros().div_ceil(1000).min(i32::MAX as u128) as libc::c_int;
             for p in &mut fds {
                 p.revents = 0;
             }
