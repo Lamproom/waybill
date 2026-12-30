@@ -830,8 +830,11 @@ list is reread at once. While the user is typing in the pane, or Drop's
 reasons are open, a reread does not rebuild it. What is typed on a card (the
 line a button asks for, or the note) is kept with it until the action it was
 sent with has gone through, or until Esc or Cancel: open another card, log a
-visit, and it is there again when the card is. So is a new task that another
-card was opened over, when `n` is pressed again. An answer that comes back
+visit, and it is there again when the card is. The same card opened again
+leaves what is being typed on it as it is. A new task is kept the same way
+when a card is opened over it or another task is begun, until `n` is pressed
+again. One on its way comes back that way only if it was refused: `n` before
+the answer starts the next. An answer that comes back
 clears away only what it answers, and never while the user is typing in it or
 has changed it since: the next task can be typed while the last one is being
 added. It moves the keyboard only when that rests on the pane, to a line that

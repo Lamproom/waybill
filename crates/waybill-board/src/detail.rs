@@ -42,6 +42,9 @@ pub struct Detail {
     drafts: RefCell<Vec<Draft>>,
     /// The new-task form as the user left it.
     begun: RefCell<Option<Begun>>,
+    /// Those another one was begun over: on their way, sent back, or half
+    /// written. Without one to go on with, `n` brings the last back.
+    aside: RefCell<Vec<Begun>>,
     /// Drop's reasons are open, and their keys mean something else.
     choosing: Cell<bool>,
     /// What the pane was drawn from; `None` when it has to be drawn again.
@@ -97,6 +100,24 @@ struct Begun {
     now: Fields,
     /// What was sent and has not been answered yet.
     sent: Option<Fields>,
+}
+
+impl Begun {
+    /// All of it is on its way: nothing here is still being written.
+    fn gone(&self) -> bool {
+        self.sent.as_ref() == Some(&self.now)
+    }
+
+    /// It came back. Returns whether that was the end of it: written on
+    /// since, it is the next one.
+    fn over(&mut self, went: bool) -> bool {
+        let sent = self.sent.take();
+        went && sent.as_ref() == Some(&self.now)
+    }
+
+    fn blank(&self) -> bool {
+        self.now.title.trim().is_empty() && self.now.note.trim().is_empty()
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -165,6 +186,7 @@ impl Detail {
             numbered: Cell::new(0),
             drafts: RefCell::default(),
             begun: RefCell::default(),
+            aside: RefCell::default(),
             choosing: Cell::new(false),
             shown: RefCell::new(None),
             title: glib::WeakRef::new(),
@@ -203,12 +225,19 @@ impl Detail {
         self.choosing.set(false);
     }
 
+    /// All that is in the new-task form is on its way.
+    pub fn new_is_sent(&self) -> bool {
+        self.begun.borrow().as_ref().is_some_and(Begun::gone)
+    }
+
     /// The new-task form was closed: what was in it goes, unless it was sent
     /// and could still come back.
     pub fn drop_new(&self) {
-        let mut begun = self.begun.borrow_mut();
-        if begun.as_ref().is_some_and(|b| b.sent.is_none()) {
-            begun.take();
+        if let Some(mut begun) = self.begun.take()
+            && let Some(sent) = &begun.sent
+        {
+            begun.now = sent.clone();
+            self.aside.borrow_mut().push(begun);
         }
     }
 
@@ -267,8 +296,9 @@ impl Detail {
     }
 
     /// What form `id` sent came back. It may have been left since, or made
-    /// again.
-    pub fn answered(&self, id: u64, went: bool) {
+    /// again. Returns whether that was all there was in the new-task form
+    /// that is open, which can go.
+    pub fn answered(&self, id: u64, went: bool) -> bool {
         if let Some(mut draft) = self.draft(id) {
             match draft.sent.take() {
                 Some(sent) if went && sent == draft.text => self.forget(id),
@@ -281,25 +311,25 @@ impl Detail {
                 _ => self.keep(draft),
             }
         }
-        {
-            let mut begun = self.begun.borrow_mut();
-            if begun.as_ref().is_some_and(|b| b.id == id) {
-                let sent = begun.as_mut().and_then(|b| b.sent.take());
-                // Written on since, it is the next one.
-                if went && begun.as_ref().map(|b| &b.now) == sent.as_ref() {
-                    begun.take();
-                }
-            }
-        }
+        let mut done = false;
+        self.begun.borrow_mut().take_if(|b| {
+            done = b.id == id && b.over(went);
+            done
+        });
+        let mut aside = self.aside.borrow_mut();
+        aside.retain_mut(|b| b.id != id || !b.over(went));
+        drop(aside);
         let run = self
             .forms
             .borrow()
             .iter()
             .find(|f| f.id == id)
             .map(|f| f.answered.clone());
+        let open = run.is_some();
         if let Some(run) = run {
             run(went);
         }
+        done && open
     }
 
     /// Draws the card again, now or as soon as nothing is being typed on it.
@@ -1114,8 +1144,18 @@ impl Detail {
         self.leave();
         self.shown.take();
         self.top(&[label("New task", &["section"])]);
-        // The one left half written, unless this is another.
-        let left = self.begun.take().filter(|_| title.is_empty());
+        // The one left half written, unless this is another. One on its way
+        // is no longer it: its answer would close the form over the next.
+        let mut left = self.begun.take();
+        let over = left.take_if(|b| b.gone() || !title.is_empty());
+        self.aside
+            .borrow_mut()
+            .extend(over.filter(|b| b.sent.is_some() || !b.blank()));
+        if left.is_none() && title.is_empty() {
+            let mut aside = self.aside.borrow_mut();
+            let last = aside.iter().rposition(|b| !b.gone());
+            left = last.map(|at| aside.remove(at));
+        }
         let id = left.as_ref().map_or_else(|| self.number(), |b| b.id);
         let project = s.pulse.projects.first().map(|p| p.name.clone());
         let begun = left.unwrap_or_else(|| Begun {
@@ -1273,13 +1313,10 @@ impl Detail {
         let k = keep.clone();
         mine.connect_toggled(move |_| k());
         note.buffer().connect_changed(move |_| keep());
-        let (me, button) = (Rc::downgrade(self), add.downgrade());
-        self.begin(Kind::NewTask, id, &entry, move |went| {
-            let Some(d) = me.upgrade() else { return };
+        let button = add.downgrade();
+        self.begin(Kind::NewTask, id, &entry, move |_| {
             // Written on since, the form stays open for the next one.
-            if went && d.begun.borrow().is_none() {
-                d.send(Msg::Close);
-            } else if let Some(b) = button.upgrade() {
+            if let Some(b) = button.upgrade() {
                 b.set_sensitive(true);
             }
         });

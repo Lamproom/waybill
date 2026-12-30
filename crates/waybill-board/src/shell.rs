@@ -763,8 +763,10 @@ impl Shell {
                 }
                 // Only the form that asked is put away, and only once what
                 // was typed in it is safe.
-                if let Some(form) = form {
-                    self.detail.answered(form, went);
+                if let Some(form) = form
+                    && self.detail.answered(form, went)
+                {
+                    self.close();
                 }
                 let _ = self.wake.send(());
             }
@@ -1012,7 +1014,8 @@ impl Shell {
 
     fn new_task(self: &Rc<Self>, title: &str) {
         // Asked for again, the form keeps what is in it.
-        if title.is_empty() && self.opened.borrow().as_deref() == Some("") {
+        let open = self.opened.borrow().as_deref() == Some("");
+        if open && title.is_empty() && !self.detail.new_is_sent() {
             self.detail.focus_title();
             return;
         }
