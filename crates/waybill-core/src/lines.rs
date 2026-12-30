@@ -64,13 +64,15 @@ pub fn build(tasks: &[Task], rules: &Rules, now: i64) -> Vec<Line> {
     let on_a_line = |t: &Task| {
         t.open() || (t.status == Status::Completed && t.end.is_some_and(|e| e >= now - KEEP_DONE))
     };
-    // Edges run from a dependency to the task that waits on it. A finished
-    // stop keeps its own, so the track before it stays; what only finished
-    // stops share is no line.
+    // Edges run from a dependency to the task that waits on it, walked back
+    // from what is open: a finished stop is on a line for what still waits
+    // on it, and brings what it waited on itself.
     let mut edges: Vec<(usize, usize)> = Vec::new();
     let mut parent: Vec<usize> = (0..tasks.len()).collect();
-    for (i, t) in tasks.iter().enumerate().filter(|(_, t)| on_a_line(t)) {
-        for d in &t.depends {
+    let mut walk: Vec<usize> = (0..tasks.len()).filter(|&i| tasks[i].open()).collect();
+    let mut seen: Vec<bool> = tasks.iter().map(Task::open).collect();
+    while let Some(i) = walk.pop() {
+        for d in &tasks[i].depends {
             let Some(&j) = index.get(d.as_str()) else {
                 continue;
             };
@@ -78,6 +80,9 @@ pub fn build(tasks: &[Task], rules: &Rules, now: i64) -> Vec<Line> {
                 edges.push((j, i));
                 let (a, b) = (find(&mut parent, i), find(&mut parent, j));
                 parent[a] = b;
+                if !std::mem::replace(&mut seen[j], true) {
+                    walk.push(j);
+                }
             }
         }
     }
@@ -93,7 +98,6 @@ pub fn build(tasks: &[Task], rules: &Rules, now: i64) -> Vec<Line> {
     }
     let mut lines: Vec<Line> = groups
         .into_values()
-        .filter(|nodes| nodes.iter().any(|&n| tasks[n].open()))
         .map(|nodes| line(tasks, &nodes, &edges, rules, now))
         .collect();
     lines.sort_by(|a, b| b.open.cmp(&a.open).then(a.name.cmp(&b.name)));
@@ -338,6 +342,10 @@ mod tests {
         shake.end = Some(NOW);
         let lines = build(&tasks, &Rules::default(), NOW);
         assert_eq!((lines[0].stops.len(), lines[0].open), (7, 5));
+        // One finished early, with nothing waiting on it, is on no line.
+        let mut early = tasks[..2].to_vec();
+        (early[0].status, early[0].end) = (Status::Pending, None);
+        assert!(build(&early, &Rules::default(), NOW).is_empty());
         // A chain with nothing left to do on it is not a line.
         for t in &mut tasks {
             (t.status, t.end) = (Status::Completed, Some(NOW));

@@ -263,8 +263,8 @@ open.
 
 Open tasks joined by `depends` form groups (union-find over the edges). A
 finished dependency stays on its line for 14 days, with what it waited on in
-turn, so a line shows the track already travelled. A group with one stop, or
-with nothing open left on it, is not a line.
+turn, so a line shows the track already travelled. One that nothing open
+waits on any more is on no line, and a group with one stop is not a line.
 
 Each stop gets:
 
