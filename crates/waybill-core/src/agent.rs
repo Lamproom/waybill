@@ -912,11 +912,15 @@ pub fn ask_about(desk: &Desk, id: &str, ask: &Ask, now: i64) -> anyhow::Result<A
         claim::remove(&card.uuid);
     }
     let mut section = String::new();
-    if let Some(c) = ask.context.as_deref().filter(|c| !c.trim().is_empty()) {
-        section.push_str(&format!("{}\n\n", c.trim()));
+    let context = ask.context.as_deref().map_or("", str::trim);
+    if !context.is_empty() {
+        section.push_str(&format!("{context}\n\n"));
     }
     section.push_str(&options);
     act::append_note(dir, &card.uuid, &section)?;
+    // The task is older than its question: this says since when it waits.
+    let question = context.lines().next().unwrap_or(&card.title);
+    act::annotate(&desk.cfg, &card.uuid, &format!("{ASKED}{question}"))?;
     Ok(Asked {
         uuid: card.uuid.clone(),
         title: card.title.clone(),
@@ -974,13 +978,14 @@ pub fn rule(desk: &Desk, id: &str, choice: &str, now: i64) -> anyhow::Result<Nam
 }
 
 /// What a ruling says about the asking agent's pick: " (the pick)" when it
-/// took it, " (not the pick: P)" when it took another, nothing when there
-/// was none. The Pulse counts these to say how often the picks are taken.
+/// took it, " (not the pick: P)" when it took another, " (open question)"
+/// when there was none. The Pulse counts decisions by these, and how often
+/// the picks are taken.
 pub fn pick_mark(pick: Option<&str>, choice: &str) -> String {
     match pick.map(str::trim).filter(|p| !p.is_empty()) {
         Some(p) if p.eq_ignore_ascii_case(choice.trim()) => format!(" {}", crate::model::TOOK_PICK),
         Some(p) => format!(" {}{p})", crate::model::PASSED_PICK),
-        None => String::new(),
+        None => format!(" {}", crate::model::NO_PICK),
     }
 }
 
@@ -1128,6 +1133,10 @@ pub const ANSWERS: &str = " :: ";
 
 /// What opens the visit a heads-up logs, before its question and the pick.
 pub const WENT_AHEAD: &str = "went ahead: ";
+
+/// What the visit of a question asked about a task already on the list
+/// starts with: "asked: QUESTION".
+pub const ASKED: &str = "asked: ";
 
 /// The user overturns a heads-up: the fork whose options include `option`
 /// is closed as overturned, the ruling is logged, and a task is filed for

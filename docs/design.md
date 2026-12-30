@@ -303,9 +303,9 @@ Counted over 42 local days ending today:
 - how long closed tasks lived from added to closed, in six buckets, finished
   and dropped apart;
 - the share of visits that name a commit, the median hours a decision waited
-  (from filed to ruled on, however long the work it led to stays open), how
-  the six weeks' decisions closed, and how many of the user's tasks hold
-  others up.
+  (from the asking to the ruling, however old the task it was asked about and
+  however long the work it led to stays open), how the six weeks' decisions
+  closed, and how many of the user's tasks hold others up.
 
 "Finished" means done everywhere: a drop never counts as finished work. The
 Flow chart draws drops as bars hanging below its base line, stacked by
@@ -626,8 +626,9 @@ never with `done`.
 and the decision tag, and a note whose `## Options` section lists the
 choices. Given an existing task instead of a title, it tags that task and
 appends the options to its note, under the question when one follows `--`. A
-started task is put back first, so that it reaches the user. A second ask on
-a task starts over: the last `## Options` section is the question.
+started task is put back first, so that it reaches the user, and a visit
+("asked: QUESTION") says when it was asked. A second ask on a task starts
+over: the last `## Options` section is the question.
 
 Almost every time, the user takes the option the asking agent would have
 taken, so an ask carries that **pick**: `--pick O` (with `--why TEXT`) puts
@@ -646,9 +647,10 @@ later are not options.
 Why: every class was balanced against 4 s.
 ```
 
-A ruling on a decision with a pick says how it went, so the Pulse can
-count how often the picks are taken: "Nate: Keep 4 s (the pick)", or
-"Nate: Lower it to 2 s (not the pick: Keep 4 s)". The Desk shows "35 of 39
+A ruling on a decision says how it went, so the Pulse can count the
+decisions and how often the picks are taken: "Nate: Keep 4 s (the pick)",
+"Nate: Lower it to 2 s (not the pick: Keep 4 s)", or "Nate: Lower it to 2 s
+(open question)" when there was no pick. The Desk shows "35 of 39
 rulings took the agent's pick". A project is **trusted** once at least 20
 rulings over six weeks took the pick 90% of the time or more; its go line
 then tells the session to go ahead on its own pick unless a fork is costly

@@ -796,7 +796,14 @@ fn a_second_question_is_its_own() {
         agent::rule(&desk, &uuid, "Lower it", now),
         "not waiting on a decision",
     );
-    assert_eq!(card(&desk, &uuid).visits.len(), 1, "one ruling");
+    let visits = card(&desk, &uuid).visits;
+    let mut said: Vec<&str> = visits.iter().map(|v| v.text.as_str()).collect();
+    said.sort_unstable();
+    assert_eq!(
+        said,
+        ["Me: Keep 4 s (the pick)", "asked: Pick the database"],
+        "when it was asked, and one ruling"
+    );
 
     agent::ask_about(&desk, &uuid, &pick("Use Postgres", "Use SQLite"), now).unwrap();
     assert_eq!(card(&desk, &uuid).pick.as_deref(), Some("Use Postgres"));

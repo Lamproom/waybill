@@ -175,11 +175,14 @@ const CYCLE: [(&str, i64); 6] = [
     ("over 7 d", i64::MAX),
 ];
 
-/// Whether a visit is the user's ruling on a decision its asking agent had a
-/// pick for. Keeping or overturning a heads-up is marked the same way, for a
-/// fork the task logged as "went ahead: QUESTION: PICK".
+/// Whether a visit is the user's ruling on a decision. Keeping or overturning
+/// a heads-up is marked the same way, for a fork the task logged as
+/// "went ahead: QUESTION: PICK".
 fn rules_on_a_decision(t: &Task, visit: &str, you: &str) -> bool {
-    use crate::model::{PASSED_PICK, TOOK_PICK, is_ruling};
+    use crate::model::{NO_PICK, PASSED_PICK, TOOK_PICK, is_ruling};
+    if visit.ends_with(NO_PICK) {
+        return is_ruling(visit, you);
+    }
     let Some(at) = visit.rfind(PASSED_PICK).or_else(|| {
         visit
             .ends_with(TOOK_PICK)
@@ -270,10 +273,14 @@ pub fn build(tasks: &[Task], cards: &[Card], rules: &Rules, now: i64, zone: Zone
         }
         added_week += u32::from(t.entry >= week);
         // A ruling takes the decision tag off, so its mark is what says this
-        // was one. Asked again, a question has been open since the last.
+        // was one. A task filed as its own question was asked when it was
+        // added, and one that became a question later logged when.
         let (mut asked, mut ruled) = (t.entry, false);
         for a in &t.annotations {
             let s = slot(a.entry);
+            if a.description.starts_with(crate::agent::ASKED) {
+                asked = a.entry;
+            }
             if rules_on_a_decision(t, &a.description, rules.you()) {
                 if s.is_some() {
                     decision_hours.push((a.entry - asked).max(0) as f32 / HOUR as f32);
@@ -511,6 +518,12 @@ mod tests {
             visit(28 * HOUR, "me: 8080 (not the pick: 80)"),
             visit(20 * HOUR, "me: 80 (the pick)"),
         ];
+        let mut later = task("later", "Port the store");
+        later.entry = NOW - 900 * HOUR;
+        later.annotations = vec![
+            visit(12 * HOUR, "asked: Which store?"),
+            visit(5 * HOUR, "me: Redis (open question)"),
+        ];
         let mut fork = task("fork", "Round the totals");
         fork.annotations = vec![
             visit(
@@ -529,7 +542,7 @@ mod tests {
         fork.entry = NOW - 90 * HOUR;
         (fork.status, fork.end) = (Status::Completed, Some(NOW - HOUR));
         let snap = crate::model::build(
-            &[ruled, again, fork],
+            &[ruled, again, later, fork],
             &Default::default(),
             &Rules::default(),
             NOW,
@@ -537,8 +550,8 @@ mod tests {
         );
         let p = &snap.pulse;
         assert_eq!(p.decisions_done, 1, "only the one ruled on and then done");
-        // Open for 2, 6 and 8 hours.
-        assert_eq!(p.decision_hours, Some(6.0));
+        // Open for 2, 6, 7 and 8 hours.
+        assert_eq!(p.decision_hours, Some(7.0));
         assert_eq!((p.picks_taken, p.picks_passed), (3, 2));
     }
 

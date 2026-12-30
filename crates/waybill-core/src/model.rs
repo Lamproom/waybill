@@ -492,6 +492,8 @@ impl Snapshot {
 pub const TOOK_PICK: &str = "(the pick)";
 /// How a ruling that took another option starts its mark; the pick follows.
 pub const PASSED_PICK: &str = "(not the pick: ";
+/// How a ruling marks a question the asking agent had no pick for.
+pub const NO_PICK: &str = "(open question)";
 
 /// How many days a heads-up waits to be looked over. After that it counts
 /// as kept, and `waybill next` writes it down.
