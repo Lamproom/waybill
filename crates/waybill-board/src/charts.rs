@@ -245,32 +245,7 @@ impl<T: 'static> Canvas<T> {
         if !animated() {
             return;
         }
-        // Off screen the callback is taken away: it would keep the frame
-        // clock running behind whatever is shown instead.
-        let tick: Rc<RefCell<Option<gtk::TickCallbackId>>> = Rc::new(RefCell::new(None));
-        let t = tick.clone();
-        self.area.connect_map(move |a| {
-            let last: Cell<Option<i64>> = Cell::new(None);
-            let id = a.add_tick_callback(move |a, clock| {
-                let now = clock.frame_time();
-                if last
-                    .get()
-                    .is_none_or(|prev| now.saturating_sub(prev) >= 120_000)
-                {
-                    last.set(Some(now));
-                    a.queue_draw();
-                }
-                glib::ControlFlow::Continue
-            });
-            if let Some(old) = t.replace(Some(id)) {
-                old.remove();
-            }
-        });
-        self.area.connect_unmap(move |_| {
-            if let Some(id) = tick.take() {
-                id.remove();
-            }
-        });
+        crate::ui::pulse(&self.area, |a| a.queue_draw());
     }
 }
 

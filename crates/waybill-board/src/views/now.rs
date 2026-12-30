@@ -1060,7 +1060,7 @@ impl NowView {
                     ),
                     &["small"],
                 ));
-                let pill = ui::row_button(&inner, &["mini-pill"]);
+                let pill = ui::row_button(&inner, &["row", "mini-pill"]);
                 pill.set_tooltip_text(Some(&format!("Copy go line for {}", m.project)));
                 let (root, tx, proj, trusted) = (
                     self.root.clone(),
@@ -1264,7 +1264,7 @@ impl NowView {
             self.clocks
                 .watch(&age_lbl, move |now| clock::span(now - since));
             inner.append(&age_lbl);
-            let b = ui::row_button(&inner, &["tick-pill"]);
+            let b = ui::row_button(&inner, &["row", "tick-pill"]);
             if run.stale && !run.person {
                 b.add_css_class("stale");
             }

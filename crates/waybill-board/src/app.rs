@@ -11,11 +11,12 @@ use bar_anchor::control::{self, Claim, Server};
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
+use waybill_core::agent::Desk;
 use waybill_core::clock::{self, Zone};
 use waybill_core::config::Config;
 use waybill_core::model::Snapshot;
@@ -46,6 +47,9 @@ For screenshots and checking a layout without a desktop:
 thread_local! {
     /// Held for the life of the process.
     static WATCHES: RefCell<Vec<gio::FileMonitor>> = const { RefCell::new(Vec::new()) };
+    /// The database's folder and the notes, replaced when the config names
+    /// others.
+    static FOLDERS: RefCell<Vec<(PathBuf, gio::FileMonitor)>> = const { RefCell::new(Vec::new()) };
     /// Live `@wb_*` CSS provider reloaded when `theme.json` or config changes.
     static PALETTE_CSS: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
 }
@@ -92,34 +96,49 @@ pub fn restyle() {
 /// Watches a folder of the database, the notes or the claims. Their files
 /// have no names to watch for (`boot::watch_files` takes names), and another
 /// reader's files are not a change to the list.
-fn watch_folder(path: PathBuf, on_change: Rc<dyn Fn()>) {
-    let monitor = gio::File::for_path(&path)
-        .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE);
-    if let Ok(m) = monitor {
-        m.connect_changed(move |_, file, _, ev| {
-            if file
-                .path()
-                .is_some_and(|p| waybill_core::load::reader_file(&p))
+fn watch_folder(path: &Path, on_change: Rc<dyn Fn()>) -> Option<gio::FileMonitor> {
+    let m = gio::File::for_path(path)
+        .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+        .ok()?;
+    m.connect_changed(move |_, file, _, ev| {
+        if file
+            .path()
+            .is_some_and(|p| waybill_core::load::reader_file(&p))
+        {
+            return;
+        }
+        if matches!(
+            ev,
+            gio::FileMonitorEvent::ChangesDoneHint
+                | gio::FileMonitorEvent::Created
+                | gio::FileMonitorEvent::Deleted
+        ) {
+            on_change();
+        }
+    });
+    Some(m)
+}
+
+/// Watches exactly these folders for changes to the list.
+fn watch_list(folders: Vec<PathBuf>, on_change: &Rc<dyn Fn()>) {
+    FOLDERS.with(|w| {
+        let mut w = w.borrow_mut();
+        w.retain(|(p, _)| folders.contains(p));
+        for path in folders {
+            if !w.iter().any(|(p, _)| *p == path)
+                && let Some(m) = watch_folder(&path, on_change.clone())
             {
-                return;
+                w.push((path, m));
             }
-            if matches!(
-                ev,
-                gio::FileMonitorEvent::ChangesDoneHint
-                    | gio::FileMonitorEvent::Created
-                    | gio::FileMonitorEvent::Deleted
-            ) {
-                on_change();
-            }
-        });
-        WATCHES.with(|w| w.borrow_mut().push(m));
-    }
+        }
+    });
 }
 
 /// Watches `claim::dir()`, or its parent until the claims folder is created.
 fn watch_claims(path: PathBuf, on_change: Rc<dyn Fn()>) {
+    let keep = |m: Option<gio::FileMonitor>| WATCHES.with(|w| w.borrow_mut().extend(m));
     if path.is_dir() {
-        watch_folder(path, on_change);
+        keep(watch_folder(&path, on_change));
         return;
     }
     let (Some(parent), Some(child)) = (path.parent(), path.file_name().map(|n| n.to_owned()))
@@ -149,12 +168,13 @@ fn watch_claims(path: PathBuf, on_change: Rc<dyn Fn()>) {
             {
                 if !attached.get() && path.is_dir() {
                     attached.set(true);
-                    watch_folder(path.clone(), on_change.clone());
+                    let m = watch_folder(&path, on_change.clone());
+                    WATCHES.with(|w| w.borrow_mut().extend(m));
                 }
                 on_change();
             }
         });
-        WATCHES.with(|w| w.borrow_mut().push(m));
+        keep(Some(m));
     }
 }
 
@@ -166,55 +186,87 @@ enum Face {
 
 /// Where the board's tasks come from.
 enum Source {
-    Live(Box<Config>),
+    Live,
     Demo,
     File(PathBuf),
 }
 
-fn millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+/// Where the live list is right now: the config, the database's folder and
+/// the notes beside it.
+#[derive(PartialEq)]
+struct Place {
+    cfg: Config,
+    data: Option<PathBuf>,
+    notes: Option<PathBuf>,
 }
 
-/// Reads the task list, sends it, then waits for a change, or for `every`
-/// to pass so "held 12 min" keeps counting. The drawer passes no `every`:
-/// it asks for a reading itself while it is open. Reading the database can
-/// touch its files, so changes seen until `quiet` are our own and are
-/// ignored.
+impl Place {
+    /// `last`'s folder is kept while the config is the same, so only a
+    /// folder nobody has found yet is asked for again.
+    fn find(last: Option<&Place>) -> Place {
+        let (cfg, _) = Config::load();
+        let data = last
+            .filter(|l| l.cfg == cfg)
+            .and_then(|l| l.data.clone())
+            .or_else(|| waybill_core::load::data_dir(&cfg));
+        let notes = waybill_core::load::notes_dir_from(&cfg, data.as_deref());
+        Place { cfg, data, notes }
+    }
+
+    /// Where actions are written. A config that will not load names no list
+    /// to write to: the defaults it falls back to may be another one.
+    fn desk(&self) -> Option<Arc<Desk>> {
+        self.cfg.broken.is_none().then(|| {
+            Arc::new(Desk {
+                cfg: self.cfg.clone(),
+                notes: self.notes.clone(),
+                zone: Zone::Local,
+            })
+        })
+    }
+
+    fn folders(&self) -> Vec<PathBuf> {
+        self.data.iter().chain(&self.notes).cloned().collect()
+    }
+}
+
+/// Reads the task list, sends it, then waits to be woken: by a change to a
+/// watched file, an action, or a timer of the window's. A read's own touches
+/// on the database never wake it (`load::reader_file`).
 fn loader(
     source: Source,
     notes: Option<PathBuf>,
     tx: async_channel::Sender<Msg>,
     wake: mpsc::Receiver<()>,
-    quiet: Arc<AtomicI64>,
-    every: Option<Duration>,
 ) {
+    let mut place: Option<Place> = None;
     loop {
-        quiet.store(millis() + 10_000, Ordering::Relaxed);
         let now = clock::now();
         let snap = match &source {
-            Source::Live(cfg) => {
-                waybill_core::load::snapshot(cfg, notes.as_deref(), now, Zone::Local)
+            Source::Live => {
+                let found = Place::find(place.as_ref());
+                if place.as_ref() != Some(&found) {
+                    // The folders are watched before the list is read, so a
+                    // write between the two is heard.
+                    let (done, watching) = mpsc::channel();
+                    let moved = Msg::Place(found.desk(), found.folders(), done);
+                    if tx.send_blocking(moved).is_err() {
+                        return;
+                    }
+                    let _ = watching.recv_timeout(Duration::from_secs(5));
+                }
+                let snap = waybill_core::load::snapshot(
+                    &found.cfg,
+                    found.notes.as_deref(),
+                    now,
+                    Zone::Local,
+                );
+                place = Some(found);
+                snap
             }
             Source::Demo => waybill_core::demo::snapshot(now, Zone::Local),
-            Source::File(path) => std::fs::read_to_string(path)
-                .map_err(|e| e.to_string())
-                .and_then(|t| serde_json::from_str::<Snapshot>(&t).map_err(|e| e.to_string()))
-                .map(|mut snap| {
-                    if let Some(dir) = notes.as_deref() {
-                        waybill_core::model::read_choices(&mut snap, |c| {
-                            waybill_core::act::read_note(dir, &c.uuid)
-                        });
-                    }
-                    snap
-                })
-                .unwrap_or_else(|e| {
-                    Snapshot::failed(now, Zone::Local, format!("{}: {e}", path.display()))
-                }),
+            Source::File(path) => saved(path, notes.as_deref(), now),
         };
-        quiet.store(millis() + 1_500, Ordering::Relaxed);
         if std::env::var_os("WAYBILL_TRACE").is_some() {
             eprintln!(
                 "waybill-board: read {} cards, {} log lines at {}",
@@ -226,26 +278,29 @@ fn loader(
         if tx.send_blocking(Msg::Snapshot(Box::new(snap))).is_err() {
             return;
         }
-        if matches!(source, Source::File(_)) {
+        if matches!(source, Source::File(_)) || wake.recv().is_err() {
             return;
         }
-        let woken = match every {
-            Some(period) => match wake.recv_timeout(period) {
-                Ok(()) => true,
-                Err(mpsc::RecvTimeoutError::Timeout) => false,
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
-            },
-            None => match wake.recv() {
-                Ok(()) => true,
-                Err(_) => return,
-            },
-        };
-        if woken {
-            // Let a burst of writes finish, then read once.
-            std::thread::sleep(Duration::from_millis(350));
-            while wake.try_recv().is_ok() {}
-        }
+        // Let a burst of writes finish, then read once.
+        std::thread::sleep(Duration::from_millis(350));
+        while wake.try_recv().is_ok() {}
     }
+}
+
+/// A snapshot from `waybill snapshot`, with the choices its notes offer.
+fn saved(path: &Path, notes: Option<&Path>, now: i64) -> Snapshot {
+    std::fs::read_to_string(path)
+        .map_err(|e| e.to_string())
+        .and_then(|t| serde_json::from_str::<Snapshot>(&t).map_err(|e| e.to_string()))
+        .map(|mut snap| {
+            if let Some(dir) = notes {
+                waybill_core::model::read_choices(&mut snap, |c| {
+                    waybill_core::act::read_note(dir, &c.uuid)
+                });
+            }
+            snap
+        })
+        .unwrap_or_else(|e| Snapshot::failed(now, Zone::Local, format!("{}: {e}", path.display())))
 }
 
 /// The application id, which compositors see as the window's class.
@@ -261,7 +316,8 @@ fn drawer_socket() -> PathBuf {
 
 /// What reaches the running board or drawer on its socket: one JSON object
 /// per connection, `{"present": {"card": ...}}` for the board and
-/// `{"toggle": <anchor>}` (from `waybill toggle`) for the drawer.
+/// `{"toggle": <anchor>}`, `{"show": <anchor>}` or `{"hide": true}` (from the
+/// `waybill` commands of those names) for the drawer.
 fn heard(value: serde_json::Value) -> Option<Msg> {
     if let Some(present) = value.get("present") {
         let card = present
@@ -270,10 +326,14 @@ fn heard(value: serde_json::Value) -> Option<Msg> {
             .map(String::from);
         return Some(Msg::Present(card));
     }
-    let anchor = value.get("toggle")?;
-    Some(Msg::Toggle(
-        serde_json::from_value::<bar_anchor::Anchor>(anchor.clone()).ok(),
-    ))
+    if value.get("hide").is_some() {
+        return Some(Msg::Close);
+    }
+    let at = |a: &serde_json::Value| serde_json::from_value::<bar_anchor::Anchor>(a.clone()).ok();
+    if let Some(anchor) = value.get("show") {
+        return Some(Msg::Show(at(anchor)));
+    }
+    Some(Msg::Toggle(at(value.get("toggle")?)))
 }
 
 /// Hands what arrives on `server` to the main loop.
@@ -376,18 +436,15 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
     if let Some(p) = problem {
         eprintln!("waybill-board: config ignored: {p}");
     }
-    let (source, notes, data) = if args.iter().any(|a| a == "--demo") {
-        (Source::Demo, None, None)
+    let (source, notes) = if args.iter().any(|a| a == "--demo") {
+        (Source::Demo, None)
     } else if let Some(file) = arg(args, "--snapshot") {
         (
             Source::File(PathBuf::from(file)),
             waybill_core::load::notes_dir(&cfg),
-            None,
         )
     } else {
-        let data = waybill_core::load::data_dir(&cfg);
-        let notes = waybill_core::load::notes_dir_from(&cfg, data.as_deref());
-        (Source::Live(Box::new(cfg.clone())), notes, data)
+        (Source::Live, None)
     };
     let size = arg(args, "--size")
         .and_then(|s| {
@@ -399,13 +456,9 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
     let (tx, rx) = async_channel::unbounded::<Msg>();
     let (wake, woken) = mpsc::channel::<()>();
     let world = World {
-        desk: matches!(source, Source::Live(_)).then(|| {
-            Arc::new(waybill_core::agent::Desk {
-                cfg: cfg.clone(),
-                notes: notes.clone(),
-                zone: Zone::Local,
-            })
-        }),
+        live: matches!(source, Source::Live),
+        // The loader finds it and says so (`Msg::Place`) before it reads.
+        desk: RefCell::new(None),
         demo: matches!(source, Source::Demo),
     };
     let drawer = args.iter().any(|a| a == "--drawer");
@@ -467,48 +520,43 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
         serve(server, tx.clone());
     }
 
-    let quiet = Arc::new(AtomicI64::new(0));
+    let on_change: Rc<dyn Fn()> = {
+        let (wake, dirty) = (wake.clone(), dirty.clone());
+        Rc::new(move || {
+            if let Some(open) = &open_flag
+                && !open.load(Ordering::Acquire)
+            {
+                dirty.store(true, Ordering::Release);
+                return;
+            }
+            let _ = wake.send(());
+        })
+    };
     let mut config_watch = vec![];
-    if shot.is_none() {
-        let on_change: Rc<dyn Fn()> = {
-            let (wake, quiet, dirty, open_flag) =
-                (wake.clone(), quiet.clone(), dirty.clone(), open_flag);
-            Rc::new(move || {
-                if millis() <= quiet.load(Ordering::Relaxed) {
-                    return;
-                }
-                if let Some(open) = &open_flag
-                    && !open.load(Ordering::Acquire)
-                {
-                    dirty.store(true, Ordering::Release);
-                    return;
-                }
-                let _ = wake.send(());
-            })
-        };
-        // The database, the notes beside it, and the active claims folder.
-        for dir in data.into_iter().chain(notes.clone()) {
-            watch_folder(dir, on_change.clone());
-        }
-        if matches!(source, Source::Live(_)) {
-            watch_claims(waybill_core::claim::dir(), on_change);
+    let watching = shot.is_none();
+    if watching {
+        if matches!(source, Source::Live) {
+            for dir in waybill_core::claim::dirs() {
+                watch_claims(dir, on_change.clone());
+            }
         }
         let tx = tx.clone();
+        let on_change = on_change.clone();
         let watched = [waybill_core::paths::config_file()]
             .into_iter()
             .chain(bar_anchor::palette::theme_json_path())
             .chain(bar_anchor::config::config_path());
         config_watch = boot::watch_files(watched, move || {
             let _ = tx.send_blocking(Msg::Restyle);
+            // It may name another list, or load again after a typo.
+            on_change();
         });
     }
     let loader_tx = tx.clone();
-    // Both board and drawer reload only when watched files change, a claim
-    // flips state, an action completes, or the drawer opens fresh.
     std::thread::spawn(move || {
         // Held so the channel stays open for as long as the loader runs.
         let _wake = wake;
-        loader(source, notes, loader_tx, woken, quiet, None)
+        loader(source, notes, loader_tx, woken)
     });
 
     let open = arg(args, "--open");
@@ -521,6 +569,20 @@ fn start(app: &gtk::Application, args: &[String], server: Option<Server>) {
     }
     let first = Cell::new(true);
     boot::run_loop(rx, (drawers, config_watch), move |msg| {
+        let msg = match msg {
+            Msg::Place(desk, folders, done) => {
+                if watching {
+                    watch_list(folders, &on_change);
+                }
+                match &face {
+                    Face::Board(shell) => shell.set_desk(desk),
+                    Face::Drawer(d) => d.set_desk(desk),
+                }
+                let _ = done.send(());
+                return;
+            }
+            msg => msg,
+        };
         let is_snapshot = matches!(msg, Msg::Snapshot(_));
         match &face {
             Face::Board(shell) => shell.handle(msg),
@@ -580,6 +642,8 @@ mod tests {
         ));
         // An anchor it cannot read still toggles, at no anchor.
         assert!(matches!(heard(r#"{"toggle":7}"#), Some(Msg::Toggle(None))));
-        assert!(heard(r#"{"hide":true}"#).is_none());
+        assert!(matches!(heard(r#"{"show":null}"#), Some(Msg::Show(None))));
+        assert!(matches!(heard(r#"{"hide":true}"#), Some(Msg::Close)));
+        assert!(heard(r#"{"dance":true}"#).is_none());
     }
 }

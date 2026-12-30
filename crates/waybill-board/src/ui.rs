@@ -5,6 +5,7 @@ use gtk::glib;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 use waybill_core::clock;
 use waybill_core::model::{Card, Snapshot};
 
@@ -62,7 +63,7 @@ pub fn lamp_status(state: waybill_core::lamp::State) -> bar_anchor::widgets::Sta
     use bar_anchor::widgets::Status;
     use waybill_core::lamp::State;
     match state {
-        State::Calm => Status::Go,
+        State::Calm => Status::Idle,
         State::NeedsYou => Status::Caution,
         State::Alarm | State::Error => Status::Stop,
     }
@@ -184,38 +185,71 @@ pub fn ago(seconds: i64) -> String {
     }
 }
 
-/// Makes a lamp beat while it is on screen, throttled to ~8.3 Hz on the
-/// widget's frame clock so hidden workspaces pause automatically.
+/// How often something that pulses is drawn, in milliseconds.
+const BEAT: u64 = 120;
+/// How often a window nobody can see is asked whether it is seen again.
+const UNSEEN: u64 = 2_000;
+
+/// Calls `step` about eight times a second while `widget` is on screen. A
+/// timer, because a tick callback runs the frame clock at the display's
+/// full rate however rarely it draws. Every widget's timer fires at the
+/// same moments, so many of them still cost one frame.
+pub fn pulse<W: IsA<gtk::Widget>>(widget: &W, step: impl Fn(&W) + 'static) {
+    fn arm<W: IsA<gtk::Widget>>(
+        w: glib::WeakRef<W>,
+        shown: Rc<Cell<u64>>,
+        born: u64,
+        step: Rc<dyn Fn(&W)>,
+        every: u64,
+    ) {
+        let now = (glib::monotonic_time() / 1000) as u64;
+        let wait = Duration::from_millis(every - now % every);
+        glib::timeout_add_local_once(wait, move || {
+            let Some(widget) = w.upgrade().filter(|_| shown.get() == born) else {
+                return;
+            };
+            let unseen = widget
+                .root()
+                .and_downcast::<gtk::Window>()
+                .is_some_and(|w| w.is_suspended());
+            if !unseen {
+                step(&widget);
+            }
+            arm(w, shown, born, step, if unseen { UNSEEN } else { BEAT });
+        });
+    }
+    // Which showing a timer belongs to: hidden, or shown again, it stops.
+    let shown = Rc::new(Cell::new(0u64));
+    let step: Rc<dyn Fn(&W)> = Rc::new(step);
+    let start = {
+        let shown = shown.clone();
+        move |w: &W| {
+            shown.set(shown.get() + 1);
+            arm(
+                w.downgrade(),
+                shown.clone(),
+                shown.get(),
+                step.clone(),
+                BEAT,
+            );
+        }
+    };
+    if widget.is_mapped() {
+        start(widget);
+    }
+    widget.connect_map(start);
+    widget.connect_unmap(move |_| shown.set(shown.get() + 1));
+}
+
+/// Makes a lamp beat while it is on screen.
 pub fn beat(lamp: &gtk::Label) {
     if !crate::charts::animated() {
         return;
     }
-    let tick: Rc<RefCell<Option<gtk::TickCallbackId>>> = Default::default();
-    let t = tick.clone();
-    lamp.connect_map(move |l| {
-        let born = std::time::Instant::now();
-        let last: Cell<Option<i64>> = Cell::new(None);
-        let id = l.add_tick_callback(move |l, clock| {
-            let now = clock.frame_time();
-            if last
-                .get()
-                .is_none_or(|prev| now.saturating_sub(prev) >= 120_000)
-            {
-                last.set(Some(now));
-                let phase = born.elapsed().as_secs_f64() * std::f64::consts::PI / 1.1;
-                l.set_opacity(0.675 + 0.325 * phase.cos());
-            }
-            glib::ControlFlow::Continue
-        });
-        if let Some(old) = t.replace(Some(id)) {
-            old.remove();
-        }
-    });
-    lamp.connect_unmap(move |l| {
-        if let Some(id) = tick.take() {
-            id.remove();
-        }
-        l.set_opacity(1.0);
+    let born = std::time::Instant::now();
+    pulse(lamp, move |l| {
+        let phase = born.elapsed().as_secs_f64() * std::f64::consts::PI / 1.1;
+        l.set_opacity(0.675 + 0.325 * phase.cos());
     });
 }
 
@@ -338,18 +372,6 @@ pub fn named(w: &impl IsA<gtk::Widget>, what: &str, uuid: &str) {
     w.as_ref().set_widget_name(&format!("{what}:{uuid}"));
 }
 
-/// What the board should show after a read: the new list, or when it could
-/// not be read the one it had, with why.
-pub fn after_read(old: &Snapshot, new: Snapshot) -> Snapshot {
-    if new.error.is_none() || old.cards.is_empty() {
-        return new;
-    }
-    Snapshot {
-        error: new.error,
-        ..old.clone()
-    }
-}
-
 /// Whether two readings would draw the same, but for the time and for
 /// urgency, which grows by itself and is only drawn as an order.
 pub fn same_list(a: &Snapshot, b: &Snapshot) -> bool {
@@ -410,11 +432,15 @@ mod tests {
     fn a_failed_read_keeps_what_was_drawn() {
         let good = demo();
         let failed = || Snapshot::failed(1, clock::Zone::Fixed(0), "no task".into());
-        let shown = after_read(&good, failed());
+        let shown = Snapshot::after(&good, failed());
         assert_eq!(shown.cards, good.cards);
         assert_eq!(shown.error.as_deref(), Some("no task"));
-        assert!(after_read(&shown, good.clone()).error.is_none());
-        assert!(after_read(&Snapshot::default(), failed()).error.is_some());
+        assert!(Snapshot::after(&shown, good.clone()).error.is_none());
+        assert!(
+            Snapshot::after(&Snapshot::default(), failed())
+                .error
+                .is_some()
+        );
     }
 
     #[test]

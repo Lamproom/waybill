@@ -48,14 +48,22 @@ pub enum Msg {
     Present(Option<String>),
     /// Show or hide the drawer, at this anchor (the drawer only).
     Toggle(Option<bar_anchor::Anchor>),
+    /// Open the drawer at this anchor, if it is not open (the drawer only).
+    Show(Option<bar_anchor::Anchor>),
+    /// Where the live list is: what writes to it, the folders to watch, and
+    /// who to tell once they are watched. Handled before either face sees it.
+    Place(Option<Arc<Desk>>, Vec<std::path::PathBuf>, mpsc::Sender<()>),
     /// Another app's drawer opened: close this one (the drawer only).
     OtherDrawerOpened,
 }
 
-/// Where the board's tasks live. `desk` is `None` for the demo list and for
-/// a saved snapshot, which nothing can be written to.
+/// Where the board's tasks live. `desk` is `None` for the demo list, for a
+/// saved snapshot, and while the config will not load: nothing can be
+/// written to those.
 pub struct World {
-    pub desk: Option<Arc<Desk>>,
+    /// The user's own list, which changes under the board.
+    pub live: bool,
+    pub desk: RefCell<Option<Arc<Desk>>>,
     pub demo: bool,
 }
 
@@ -64,12 +72,16 @@ impl World {
         if self.demo {
             return Some(waybill_core::demo::note(&card.title));
         }
-        let dir = self.desk.as_ref()?.notes.as_ref()?;
-        waybill_core::act::read_note(dir, &card.uuid)
+        let desk = self.desk()?;
+        waybill_core::act::read_note(desk.notes.as_ref()?, &card.uuid)
     }
 
     pub fn title_limit(&self) -> usize {
-        self.desk.as_ref().map(|d| d.cfg.lint.title).unwrap_or(50)
+        self.desk().map(|d| d.cfg.lint.title).unwrap_or(50)
+    }
+
+    pub fn desk(&self) -> Option<Arc<Desk>> {
+        self.desk.borrow().clone()
     }
 }
 
@@ -330,9 +342,7 @@ impl Shell {
         shell.connect_line();
         shell.connect_keys();
         shell.set_tab(Tab::Now);
-        if !crate::charts::STILL.load(std::sync::atomic::Ordering::Relaxed)
-            && shell.world.desk.is_some()
-        {
+        if !crate::charts::STILL.load(std::sync::atomic::Ordering::Relaxed) && shell.world.live {
             let weak = Rc::downgrade(&shell);
             glib::timeout_add_local(Duration::from_secs(60), move || {
                 let Some(s) = weak.upgrade() else {
@@ -594,13 +604,13 @@ impl Shell {
         match msg {
             Msg::Snapshot(s) => {
                 let old = self.snap.borrow().clone();
-                let s = ui::after_read(&old, *s);
+                let s = Snapshot::after(&old, *s);
                 let unchanged = ui::same_list(&old, &s);
                 let now = s.now;
                 *self.snap.borrow_mut() = Rc::new(s);
                 if !unchanged {
                     self.refresh();
-                } else if self.world.desk.is_some() {
+                } else if self.world.desk().is_some() {
                     self.update_time(now);
                 }
             }
@@ -653,13 +663,17 @@ impl Shell {
                 self.window.present();
                 crate::app::raise();
             }
-            Msg::Toggle(_) | Msg::OtherDrawerOpened => {}
+            Msg::Toggle(_) | Msg::Show(_) | Msg::Place(..) | Msg::OtherDrawerOpened => {}
         }
+    }
+
+    pub fn set_desk(&self, desk: Option<Arc<Desk>>) {
+        self.world.desk.replace(desk);
     }
 
     /// Runs an action on a worker thread; the answer comes back as `Did`.
     pub fn act(&self, action: Action, form: Option<u64>) {
-        let Some(desk) = self.world.desk.clone() else {
+        let Some(desk) = self.world.desk() else {
             let why = "This list is read-only here; nothing was written.";
             let _ = self.tx.send_blocking(Msg::Did(Err(why.into()), form));
             return;
@@ -694,9 +708,7 @@ impl Shell {
     fn tick(&self) {
         let now = clock::now();
         let s = self.snap.borrow().clone();
-        let rolled =
-            (now + s.offset).div_euclid(clock::DAY) != (s.now + s.offset).div_euclid(clock::DAY);
-        if rolled {
+        if s.outdated(now) {
             let _ = self.wake.send(());
             return;
         }
