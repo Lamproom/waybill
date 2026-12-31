@@ -40,8 +40,8 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "bar-anchor"
-version = "0.15.7"
-source = "git+https://github.com/Lamproom/bar-anchor?tag=v0.15.7#f695bdf63b0e17f4b96894be66d87f0ae7336c80"
+version = "0.17.0"
+source = "git+https://github.com/Lamproom/bar-anchor?tag=v0.17.0#8e208062c47022f85fd21fd03f77f61ab255d754"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1007,7 +1007,7 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "waybill"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "bar-anchor",
@@ -1022,7 +1022,7 @@ dependencies = [
 
 [[package]]
 name = "waybill-board"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1034,7 +1034,7 @@ dependencies = [
 
 [[package]]
 name = "waybill-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "bar-anchor",

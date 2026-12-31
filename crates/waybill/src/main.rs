@@ -1058,7 +1058,7 @@ fn desktop() -> Vec<waybill_core::doctor::Check> {
         ),
         None => Check::info(
             "compositor",
-            "not Hyprland, sway or niri; the drawer opens centered",
+            "not Hyprland, roadbed, niri or sway; the drawer opens centered",
         ),
     });
     let board = std::env::current_exe()
