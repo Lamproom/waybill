@@ -73,15 +73,6 @@ fn hero_key(s: &Snapshot, h: &Hero) -> String {
     }
 }
 
-/// Adds `b` to `flow`, where the arrows go to it and not to the cell GTK
-/// puts around it.
-fn put(flow: &gtk::FlowBox, b: &gtk::Button) {
-    flow.insert(b, -1);
-    if let Some(cell) = b.parent() {
-        cell.set_focusable(false);
-    }
-}
-
 fn pip(shape: &str, color: &str) -> gtk::Label {
     let glyph = match shape {
         "sq" => "■",
@@ -1329,11 +1320,7 @@ impl NowView {
         well.append(&train.area);
 
         if p.send.len() > 1 {
-            let wrap_box = gtk::FlowBox::new();
-            wrap_box.set_selection_mode(gtk::SelectionMode::None);
-            wrap_box.set_max_children_per_line(3);
-            wrap_box.set_row_spacing(4);
-            wrap_box.set_column_spacing(4);
+            let wrap_box = bar_anchor::kit::WrapBox::new(4, 4);
             wrap_box.set_hexpand(true);
             for m in p.send.iter().skip(1).take(3) {
                 let inner = hbox(5);
@@ -1356,7 +1343,7 @@ impl NowView {
                     m.trusted,
                 );
                 pill.connect_clicked(move |_| send(&root, &tx, &proj, trusted));
-                put(&wrap_box, &pill);
+                wrap_box.append(&pill);
             }
             let row = vbox(4);
             row.append(&label("Also idle:", &["dim", "small"]));
@@ -1524,11 +1511,7 @@ impl NowView {
         strip.add_css_class("ticker");
         strip.append(&label("RUNNING", &["section-inline", "dim"]));
 
-        let flow = gtk::FlowBox::new();
-        flow.set_selection_mode(gtk::SelectionMode::None);
-        flow.set_max_children_per_line(8);
-        flow.set_row_spacing(4);
-        flow.set_column_spacing(6);
+        let flow = bar_anchor::kit::WrapBox::new(6, 4);
         flow.set_hexpand(true);
 
         for run in &p.running {
@@ -1561,7 +1544,7 @@ impl NowView {
             b.set_tooltip_text(Some(&c.title));
             let (tx, uuid) = (self.tx.clone(), c.uuid.clone());
             b.connect_clicked(move |_| open(&tx, &uuid));
-            put(&flow, &b);
+            flow.append(&b);
         }
         strip.append(&flow);
         strip.append(&label("click any to open", &["dim", "small"]));

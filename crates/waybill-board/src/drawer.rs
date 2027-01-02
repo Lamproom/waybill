@@ -32,6 +32,8 @@ const REREAD: Duration = Duration::from_secs(60);
 pub struct Drawer {
     /// The layer surface, its placing, its motion and the click outside.
     shelf: Rc<shelf::Drawer>,
+    #[cfg(test)]
+    panel: gtk::Box,
     header: Header,
     headline: gtk::Label,
     scroll: gtk::ScrolledWindow,
@@ -142,6 +144,8 @@ impl Drawer {
         let shelf = shelf::Drawer::new(app, &panel, options);
         let d = Rc::new(Drawer {
             shelf,
+            #[cfg(test)]
+            panel,
             header,
             headline,
             scroll,
@@ -654,5 +658,87 @@ impl Drawer {
         self.show(None);
         self.shelf
             .shoot(PathBuf::from(out), Duration::from_millis(1300), app);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stylesheet_has_no_hex_colors() {
+        assert_eq!(
+            bar_anchor::kit::has_hex_color(include_str!("style.css")),
+            None,
+            "style.css must use only @ba_* tokens"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an isolated display (xvfb-run / broadway)"]
+    fn drawer_audit_fits_width_and_font_floor() {
+        if gtk::init().is_err() {
+            return;
+        }
+        let app = gtk::Application::new(None::<&str>, gtk::gio::ApplicationFlags::NON_UNIQUE);
+        let _ = app.register(None::<&gtk::gio::Cancellable>);
+        let ctx = glib::MainContext::default();
+        let pump = |ms: u64| {
+            let done = Rc::new(std::cell::Cell::new(false));
+            let d = done.clone();
+            glib::timeout_add_local_once(Duration::from_millis(ms), move || d.set(true));
+            while !done.get() {
+                ctx.iteration(true);
+            }
+        };
+        let Some(display) = gtk::gdk::Display::default() else {
+            return;
+        };
+        for (scale_name, scale, is_large) in [
+            ("default", bar_anchor::config::Scale::Default, false),
+            ("large", bar_anchor::config::Scale::Large, true),
+        ] {
+            let bcfg = bar_anchor::config::Config {
+                scale,
+                ..bar_anchor::config::Config::default()
+            };
+            let prov = gtk::CssProvider::new();
+            if is_large {
+                prov.load_from_string(&bar_anchor::look::base_css_for(&bcfg));
+                gtk::style_context_add_provider_for_display(
+                    &display,
+                    &prov,
+                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 5,
+                );
+            }
+            let (tx, _rx) = async_channel::unbounded();
+            let (wake, _wake_rx) = mpsc::channel();
+            let d = Drawer::new(
+                &app,
+                tx,
+                World {
+                    live: false,
+                    demo: true,
+                    desk: RefCell::new(None),
+                },
+                wake,
+                Arc::new(AtomicBool::new(false)),
+                true,
+            );
+            crate::app::install_look(d.shelf.window());
+            if is_large {
+                d.shelf.window().add_css_class("scale-large");
+            }
+            d.shelf.window().present();
+            pump(40);
+            let cap = bcfg.effective_width(WIDTH).round() as i32;
+            let floor = bar_anchor::kit::DEFAULT_FONT_FLOOR_PX * scale.factor();
+            bar_anchor::kit::assert_width_fit(&d.panel, cap, scale_name);
+            bar_anchor::kit::assert_font_floor(&d.panel, floor, scale_name);
+            d.shelf.window().destroy();
+            if is_large {
+                gtk::style_context_remove_provider_for_display(&display, &prov);
+            }
+        }
     }
 }

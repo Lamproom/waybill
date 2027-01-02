@@ -97,7 +97,7 @@ window.waybill.board-window .footer { background: @ba_rail; }
 .chip {
   font-size: 0.85em;
   font-weight: bold;
-  padding: 1px 8px;
+  padding: 0.14em 0.65em 0.10em 0.65em;
   border-radius: 6px;
   color: @ba_dim;
   background: alpha(@ba_fg, 0.07);
